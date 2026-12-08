@@ -471,6 +471,14 @@ function App() {
       alert(`Gagal menyimpan laporan: ${error.message}`)
       return
     }
+
+    void supabase.functions.invoke('notify-whatsapp', {
+      body: {
+        event: 'report_created',
+        report_code: reportCode
+      }
+    })
+
     setForm({
       judul: '',
       kategori: '',

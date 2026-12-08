@@ -149,6 +149,15 @@ function AdminDashboard({ adminEmail, onSignOut }) {
     setReports(currentReports => currentReports.map(currentReport => (
       currentReport.id === report.id ? { ...currentReport, status } : currentReport
     )))
+
+    void supabase.functions.invoke('notify-whatsapp', {
+      body: {
+        event: 'report_status_changed',
+        report_code: report.code,
+        previous_status: report.status,
+        status
+      }
+    })
   }
 
   const focusReport = report => {

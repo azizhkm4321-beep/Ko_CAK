@@ -1,5 +1,24 @@
 # React + Vite
 
+## Notifikasi WhatsApp
+
+Notifikasi dikirim melalui Meta WhatsApp Cloud API oleh Supabase Edge Function
+`notify-whatsapp`.
+
+1. Jalankan seluruh isi `supabase-schema.sql` pada SQL Editor Supabase.
+2. Pasang Supabase CLI, lalu deploy function:
+
+```powershell
+supabase functions deploy notify-whatsapp --project-ref <PROJECT_REF>
+supabase secrets set `
+  WHATSAPP_META_ACCESS_TOKEN=<TOKEN_META> `
+  WHATSAPP_META_PHONE_NUMBER_ID=<PHONE_NUMBER_ID> `
+  WHATSAPP_RECIPIENT_PHONE=<RECIPIENT_PHONE>
+```
+
+Gunakan nomor Meta yang sudah terverifikasi sebagai pengirim. Nomor penerima disimpan sebagai
+format internasional; setelah set, nomor tetap tidak dikirim ke browser.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:
