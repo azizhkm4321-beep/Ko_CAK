@@ -1,0 +1,81 @@
+# LaporCak
+
+Platform pelaporan infrastruktur publik Kota Surabaya berbasis React, Vite, MapLibre, OpenStreetMap, dan Supabase. Warga dapat melaporkan masalah infrastruktur di 31 kecamatan, melacak progres, dan mengatur persetujuan publikasi lokasi/foto. Admin dapat memverifikasi laporan, memberi catatan tindak lanjut, memoderasi peta, melihat statistik, serta mengekspor data.
+
+## Menjalankan aplikasi
+
+1. Gunakan Node.js 20.19+ atau 22.12+ untuk menjalankan Vite 8.
+2. Masuk ke folder `frontend`.
+3. Salin `.env.example` menjadi `.env`, lalu isi URL dan anon key Supabase.
+4. Jalankan `npm ci`.
+5. Jalankan `npm run dev`.
+
+## Konfigurasi Supabase
+
+Jalankan seluruh isi `supabase-schema.sql` pada SQL Editor proyek Supabase. Skrip ini menyiapkan tabel laporan, role, ringkasan, peta publik, catatan admin, riwayat aktivitas, kebijakan RLS, Storage, trigger, fungsi RPC terkontrol, pembatasan pengiriman, dan publikasi Realtime.
+
+Akun admin awal mengikuti email yang ditetapkan pada bagian provisioning role admin di `supabase-schema.sql` (contoh awal: `admin@example.com`). Ganti dengan email akun admin yang sudah dibuat dan diverifikasi sebelum menjalankan skrip.
+
+### Login Google
+
+Aktifkan provider **Google** pada **Supabase Dashboard → Authentication → Sign In / Providers**. Buat OAuth Client ID tipe Web di Google Cloud, lalu tambahkan callback URL yang ditampilkan Supabase pada daftar **Authorized redirect URIs** Google dan masukkan Client ID serta Client Secret ke pengaturan provider Google di Supabase.
+
+Pada **Supabase Dashboard → Authentication → URL Configuration**, tambahkan alamat lokal `http://localhost:5173/` dan domain aplikasi pada **Redirect URLs**. Alamat redirect yang dipakai aplikasi mengikuti origin halaman saat login.
+
+### Fitur backend tambahan
+
+- **Moderasi peta publik:** permintaan warga masuk ke status `Menunggu Review`. Lokasi dan foto baru ditampilkan setelah admin memilih `Disetujui`.
+- **Persetujuan yang dapat ditarik:** warga dapat menarik persetujuan publikasi, menjadikan foto privat, atau mengajukan ulang jika ditolak.
+- **Rate limit:** database membatasi maksimal 5 laporan per akun dalam 10 menit. Waktu pembuatan laporan ditetapkan oleh database agar tidak dapat dimundurkan dari client.
+- **Riwayat audit:** perubahan status, catatan admin, dan moderasi publikasi disimpan di `report_history`.
+- **Fungsi RPC aman:** `update_report_public_consent` hanya mengubah persetujuan milik pemilik laporan; `admin_review_public_map` hanya dapat digunakan akun dengan role admin.
+
+### Catatan migrasi
+
+Saat memperbarui database yang sudah pernah digunakan, jalankan ulang file SQL secara utuh. Laporan lama yang sebelumnya meminta tampil di peta akan diubah menjadi `Menunggu Review`, sehingga admin perlu menyetujuinya kembali. Ini disengaja agar data lama tidak otomatis dipublikasikan tanpa pemeriksaan.
+
+Untuk fitur reset password, tambahkan alamat lokal dan domain produksi pada **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs**. Contoh alamat lokal: `http://localhost:5173/`.
+
+## Fitur frontend
+
+### Warga
+
+- Registrasi, login, lupa password, dan reset password.
+- Pengiriman laporan infrastruktur dengan pilihan 31 kecamatan, titik lokasi, dan foto bukti.
+- Pratinjau foto sebelum dikirim.
+- Riwayat dengan pencarian, filter status/kecamatan, pagination, dan ekspor CSV.
+- Timeline status, catatan admin, dan status moderasi publikasi.
+- Notifikasi dalam aplikasi dan notifikasi browser opsional ketika halaman tetap terbuka di latar belakang.
+- Pengaturan nama profil dan persetujuan publikasi lokasi/foto.
+
+### Admin
+
+- Statistik laporan dan ringkasan kategori.
+- Peta laporan aktif.
+- Pencarian dan filter status, kategori, kecamatan, moderasi peta, serta rentang tanggal.
+- Pagination, perubahan status, catatan untuk warga, dan moderasi publikasi peta.
+- Pratinjau foto privat melalui signed URL.
+- Ekspor CSV dari hasil filter.
+
+## Build dan pemeriksaan
+
+```bash
+cd frontend
+npm ci
+npm run lint
+npm run build
+```
+
+Jangan membagikan file `.env`, `node_modules`, `dist`, atau folder `.git` dalam arsip distribusi.
+
+## Peta Surabaya
+
+- Peta dasar menggunakan gaya OpenFreeMap Liberty berbasis OpenStreetMap melalui MapLibre GL JS.
+- Bangunan diekstrusi menjadi 3D saat peta diperbesar dan dimiringkan.
+- Batas 31 kecamatan ditampilkan sebagai poligon dengan warna unik, label, dan legenda yang dapat digunakan untuk memfilter laporan.
+- Warga memilih kecamatan dan titik kejadian pada poligon wilayah yang sama ketika membuat laporan.
+- Batas kecamatan dimuat dari layanan GeoJSON `wilayah-id` dengan kode wilayah Kemendagri Kota Surabaya `35.78` (kode `3578` dicoba sebagai fallback kompatibilitas). Dokumentasi layanan menyatakan geometri bersumber dari BIG edisi 12 Juni 2026 dan nama/kode wilayah mengacu pada Kemendagri 2025. Nama atribut GeoJSON dinormalisasi agar mendukung variasi penamaan seperti `WADMKC`, `NAMOBJ`, `nama_kecamatan`, dan `district_name`.
+- Jika legenda menampilkan `Batas wilayah gagal dimuat`, periksa koneksi browser ke layanan GeoJSON dan buka Console/Network untuk melihat respons `boundaries/districts`. Peta harus menampilkan status `31/31 kecamatan` sebelum warna dapat terlihat. Satu Data Surabaya juga menyediakan dataset batas administrasi kecamatan tahun 2026, tetapi metadata saat ini tidak mencantumkan lisensi. Verifikasi izin penggunaan atau gunakan data yang sudah mendapat izin sebelum distribusi produksi.
+- Database memakai bounding box Surabaya sebagai validasi server tambahan, bukan pemeriksaan point-in-polygon yang presisi. Sebelum digunakan sebagai sistem resmi, tambahkan validasi PostGIS menggunakan geometri batas yang tervalidasi.
+
+Lihat `PANDUAN-UJI.md` untuk urutan uji manual warga/admin setelah migrasi database.

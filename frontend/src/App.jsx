@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { setAuthSessionPersistence, supabase } from './lib/supabase'
+import { INFRASTRUCTURE_CATEGORIES as kategoriList, SURABAYA_BOUNDS, SURABAYA_CENTER, SURABAYA_DISTRICTS } from './surabayaConfig.js'
 
 const AdminDashboard = lazy(() => import('./AdminDashboard.jsx'))
-const HousingMap = lazy(() => import('./HousingMap.jsx'))
+const SurabayaMap = lazy(() => import('./SurabayaMap.jsx'))
 
 // Angka yang menghitung naik saat masuk layar
 function CountUp({ to, duration = 1400, suffix = '' }) {
@@ -35,36 +36,118 @@ function CountUp({ to, duration = 1400, suffix = '' }) {
   return <span ref={ref}>{val}{suffix}</span>
 }
 
-const kategoriList = [
-  'Infrastruktur', 'Lingkungan', 'Keamanan', 'Fasilitas Umum',
-  'Pelayanan Publik', 'Sosial', 'Kebersihan', 'Penerangan Jalan'
-]
-
-const housingLocation = {
-  latitude: -7.3146051,
-  longitude: 112.721242
-}
-
-const housingMapBounds = [
-  [-7.3160937, 112.7204078],
-  [-7.3121935, 112.7222988]
-]
-
 const reportImageExtensions = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp'
 }
 const maxReportImageSize = 5 * 1024 * 1024
+const googleOAuthPendingKey = 'laporcak-google-oauth-pending'
+
+function resumeGoogleSignIn(sessionUser, setMenu, setHalaman) {
+  if (!sessionUser || sessionStorage.getItem(googleOAuthPendingKey) !== 'true') return
+  sessionStorage.removeItem(googleOAuthPendingKey)
+  setMenu('dashboard')
+  setHalaman('dashboard')
+}
+
+function csvCell(value) {
+  const rawValue = String(value ?? '')
+  const safeValue = /^[\s]*[=+\-@]/.test(rawValue) ? `'${rawValue}` : rawValue
+  return `"${safeValue.replaceAll('"', '""')}"`
+}
+
+function exportMyReportsCsv(reports) {
+  const headers = ['Kode laporan', 'Judul', 'Kategori', 'Kecamatan', 'Lokasi', 'Tanggal', 'Status', 'Status publikasi peta', 'Catatan admin']
+  const rows = reports.map(report => [
+    report.id, report.judul, report.kategori, report.kecamatan, report.lokasi, report.tanggal, report.status,
+    report.statusPublikasiPeta, report.adminNote
+  ])
+  const csv = [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n')
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = `laporcak-riwayat-${new Date().toISOString().slice(0, 10)}.csv`
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function mapReportToUi(item) {
+  return {
+    dbId: item.id,
+    id: item.code,
+    judul: item.title,
+    kategori: item.category,
+    tanggal: new Date(item.created_at).toLocaleDateString('id-ID', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric'
+    }),
+    status: item.status,
+    lokasi: item.location,
+    kecamatan: item.district ?? '',
+    deskripsi: item.description,
+    foto: item.photo_name,
+    latitude: item.latitude,
+    longitude: item.longitude,
+    tampilkanDiPeta: item.public_on_map,
+    tampilkanFotoPublik: item.public_photo,
+    statusPublikasiPeta: item.public_map_review_status ?? 'Tidak Diajukan',
+    adaFoto: Boolean(item.photo_path),
+    adminNote: item.admin_note ?? ''
+  }
+}
+
+async function withPublicReportPhotoUrls(reports) {
+  return Promise.all((reports ?? []).map(async report => {
+    if (!report.photo_path) return { ...report, photo_url: null, photo_error: null }
+
+    const { data, error } = await supabase.storage
+      .from('report-photos')
+      .createSignedUrl(report.photo_path, 3600)
+
+    return {
+      ...report,
+      photo_url: error ? null : (data?.signedUrl ?? null),
+      photo_error: error?.message ?? null
+    }
+  }))
+}
+
+const formatKoordinat = value => Number(value).toFixed(6)
+const urlStreetView = ({ latitude, longitude }) =>
+  `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${formatKoordinat(latitude)},${formatKoordinat(longitude)}`
+const urlGoogleMaps = ({ latitude, longitude }) =>
+  `https://www.google.com/maps/search/?api=1&query=${formatKoordinat(latitude)},${formatKoordinat(longitude)}`
 
 function App() {
   const [halaman, setHalaman] = useState('beranda')
   const [menu, setMenu] = useState('dashboard')
-  const [nama, setNama] = useState('Warga LaporWarga')
+  const [nama, setNama] = useState('Warga LaporCak')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmNewPassword, setConfirmNewPassword] = useState('')
   const [rememberMe, setRememberMe] = useState(true)
   const [authLoading, setAuthLoading] = useState(false)
+  const [resetFeedback, setResetFeedback] = useState('')
+  const [profileName, setProfileName] = useState('')
+  const [profileSaving, setProfileSaving] = useState(false)
+  const [profileFeedback, setProfileFeedback] = useState('')
+  const [browserNotificationPermission, setBrowserNotificationPermission] = useState(() => typeof Notification === 'undefined' ? 'unsupported' : Notification.permission)
+  const [statusNotification, setStatusNotification] = useState('')
+  const [historySearch, setHistorySearch] = useState('')
+  const [historyStatusFilter, setHistoryStatusFilter] = useState('Semua status')
+  const [historyDistrictFilter, setHistoryDistrictFilter] = useState('Semua kecamatan')
+  const [historyPage, setHistoryPage] = useState(1)
+  const [reportSubmitting, setReportSubmitting] = useState(false)
+  const [formFeedback, setFormFeedback] = useState('')
+  const [detailHistory, setDetailHistory] = useState([])
+  const [detailHistoryLoading, setDetailHistoryLoading] = useState(false)
+  const [detailHistoryError, setDetailHistoryError] = useState('')
   const [user, setUser] = useState(null)
   const [userRole, setUserRole] = useState(null)
   const [userRoleError, setUserRoleError] = useState('')
@@ -73,8 +156,10 @@ function App() {
   const [summaryLiveStatus, setSummaryLiveStatus] = useState('connecting')
   const [summaryError, setSummaryError] = useState('')
   const [mapReports, setMapReports] = useState([])
+  const [selectedDistrictFilter, setSelectedDistrictFilter] = useState('')
   const [mapLiveStatus, setMapLiveStatus] = useState('connecting')
   const [mapLoadError, setMapLoadError] = useState('')
+  const [mapPhotoError, setMapPhotoError] = useState('')
   const [mapRealtimeError, setMapRealtimeError] = useState('')
   const [mapFocusRequest, setMapFocusRequest] = useState({ reportId: null, version: 0 })
   const mapSectionRef = useRef(null)
@@ -86,33 +171,91 @@ function App() {
     judul: '',
     kategori: '',
     lokasi: '',
-    nomorRumah: '',
+    kecamatan: '',
     deskripsi: '',
-    tampilkanDiPeta: false
+    tampilkanDiPeta: false,
+    tampilkanFotoPublik: false
   })
 
   const [foto, setFoto] = useState(null)
+  const [fotoPreviewUrl, setFotoPreviewUrl] = useState(null)
+  const fotoPreviewUrlRef = useRef(null)
+  const fotoInputRef = useRef(null)
+  const reportStatusesRef = useRef(new Map())
+  const [publicationSaving, setPublicationSaving] = useState(false)
   const [detail, setDetail] = useState(null)
+
+  const filteredMyReports = useMemo(() => {
+    const normalizedSearch = historySearch.trim().toLowerCase()
+    return laporan.filter(item => {
+      const matchesStatus = historyStatusFilter === 'Semua status' || item.status === historyStatusFilter
+      const matchesDistrict = historyDistrictFilter === 'Semua kecamatan' || item.kecamatan === historyDistrictFilter
+      const matchesSearch = !normalizedSearch || [item.id, item.judul, item.kategori, item.lokasi, item.kecamatan]
+        .some(value => String(value ?? '').toLowerCase().includes(normalizedSearch))
+      return matchesStatus && matchesDistrict && matchesSearch
+    })
+  }, [laporan, historySearch, historyStatusFilter, historyDistrictFilter])
+  const historyPageSize = 8
+  const historyPageCount = Math.max(1, Math.ceil(filteredMyReports.length / historyPageSize))
+  const safeHistoryPage = Math.min(historyPage, historyPageCount)
+  const paginatedMyReports = filteredMyReports.slice(
+    (safeHistoryPage - 1) * historyPageSize, safeHistoryPage * historyPageSize
+  )
+
+  useEffect(() => () => {
+    if (fotoPreviewUrlRef.current) URL.revokeObjectURL(fotoPreviewUrlRef.current)
+  }, [])
+
+  const pilihFoto = file => {
+    if (fotoPreviewUrlRef.current) URL.revokeObjectURL(fotoPreviewUrlRef.current)
+    fotoPreviewUrlRef.current = file ? URL.createObjectURL(file) : null
+    setFotoPreviewUrl(fotoPreviewUrlRef.current)
+    setFoto(file)
+  }
 
   // AUTH
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       const sessionUser = data.session?.user ?? null
       setUser(sessionUser)
-      if (sessionUser?.user_metadata?.full_name) {
-        setNama(sessionUser.user_metadata.full_name)
+      const sessionUserName = sessionUser?.user_metadata?.full_name ?? sessionUser?.user_metadata?.name
+      if (sessionUserName) {
+        setNama(sessionUserName)
+        setProfileName(sessionUserName)
+      }
+      resumeGoogleSignIn(sessionUser, setMenu, setHalaman)
+
+      if (!sessionUser && sessionStorage.getItem(googleOAuthPendingKey) === 'true') {
+        sessionStorage.removeItem(googleOAuthPendingKey)
+        const oauthError = new URLSearchParams(window.location.search).get('error_description')
+          ?? new URLSearchParams(window.location.hash.slice(1)).get('error_description')
+        if (oauthError) {
+          setResetFeedback(`Login Google gagal: ${oauthError}`)
+          setHalaman('login')
+        }
       }
     })
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       const sessionUser = session?.user ?? null
       setUser(sessionUser)
-      if (sessionUser?.user_metadata?.full_name) {
-        setNama(sessionUser.user_metadata.full_name)
+      if (event === 'PASSWORD_RECOVERY') setHalaman('reset-password')
+      const sessionUserName = sessionUser?.user_metadata?.full_name ?? sessionUser?.user_metadata?.name
+      if (sessionUserName) {
+        setNama(sessionUserName)
+        setProfileName(sessionUserName)
       }
+      resumeGoogleSignIn(sessionUser, setMenu, setHalaman)
       if (!sessionUser) {
         setUserRole(null)
         setUserRoleError('')
+        setNama('Warga LaporCak')
+        setProfileName('')
+        setLaporan([])
+        setDetail(null)
+        setDetailHistory([])
+        reportStatusesRef.current.clear()
+        setStatusNotification('')
         setHalaman('beranda')
       }
     })
@@ -154,13 +297,11 @@ function App() {
     }
   }, [user])
 
-  // MUAT LAPORAN
+  // MUAT LAPORAN WARGA + PEMBARUAN REALTIME
   useEffect(() => {
-    if (!user) {
-      setLaporan([])
-      return
-    }
+    if (!user) return undefined
 
+    let active = true
     const muatLaporan = async () => {
       const { data, error } = await supabase
         .from('reports')
@@ -168,33 +309,94 @@ function App() {
         .eq('user_id', user.id)
         .order('created_at', { ascending: false })
 
+      if (!active) return
       if (error) {
-        alert(`Gagal memuat laporan: ${error.message}`)
+        console.error('Gagal memuat laporan warga:', error)
         return
       }
 
-      setLaporan((data ?? []).map((item) => ({
-        id: item.code,
-        judul: item.title,
-        kategori: item.category,
-        tanggal: new Date(item.created_at).toLocaleDateString('id-ID', {
-          day: 'numeric',
-          month: 'long',
-          year: 'numeric'
-        }),
-        status: item.status,
-        lokasi: item.location,
-        nomorRumah: item.house_number,
-        deskripsi: item.description,
-        foto: item.photo_name,
-        latitude: item.latitude,
-        longitude: item.longitude,
-        tampilkanDiPeta: item.public_on_map
-      })))
+      const mappedReports = (data ?? []).map(mapReportToUi)
+      reportStatusesRef.current = new Map(mappedReports.map(item => [item.dbId, { status: item.status, publicReviewStatus: item.statusPublikasiPeta, adminNote: item.adminNote }]))
+      setLaporan(mappedReports)
+      setDetail(currentDetail => {
+        if (!currentDetail?.dbId) return currentDetail
+        return mappedReports.find(item => item.dbId === currentDetail.dbId) ?? currentDetail
+      })
     }
 
-    muatLaporan()
+    const channel = supabase
+      .channel(`warga-reports-${user.id}`)
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'reports',
+        filter: `user_id=eq.${user.id}`
+      }, payload => {
+        if (!active) return
+        const changedReport = payload.new
+        if (payload.eventType === 'UPDATE' && changedReport?.id) {
+          const previousState = reportStatusesRef.current.get(changedReport.id)
+          let message = ''
+          if (previousState?.status && previousState.status !== changedReport.status) {
+            message = `Laporan ${changedReport.code} berubah menjadi ${changedReport.status}.`
+          } else if (previousState?.publicReviewStatus && previousState.publicReviewStatus !== changedReport.public_map_review_status) {
+            message = `Moderasi publikasi peta laporan ${changedReport.code}: ${changedReport.public_map_review_status}.`
+          } else if (previousState && previousState.adminNote !== (changedReport.admin_note ?? '')) {
+            message = `Admin memperbarui catatan untuk laporan ${changedReport.code}.`
+          }
+          if (message) {
+            setStatusNotification(message)
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
+              try {
+                new Notification('Pembaruan LaporCak', { body: message })
+              } catch (notificationError) {
+                console.warn('Notifikasi browser tidak dapat ditampilkan:', notificationError)
+              }
+            }
+          }
+          reportStatusesRef.current.set(changedReport.id, {
+            status: changedReport.status,
+            publicReviewStatus: changedReport.public_map_review_status,
+            adminNote: changedReport.admin_note ?? ''
+          })
+        }
+        void muatLaporan()
+      })
+      .subscribe()
+
+    void muatLaporan()
+
+    return () => {
+      active = false
+      void supabase.removeChannel(channel)
+    }
   }, [user])
+
+  // Riwayat aktivitas dan catatan admin pada detail laporan
+  useEffect(() => {
+    if (!detail?.dbId) return undefined
+
+    let active = true
+    const muatRiwayat = async () => {
+      const { data, error } = await supabase
+        .from('report_history')
+        .select('id,event_type,status,note,created_at')
+        .eq('report_id', detail.dbId)
+        .order('created_at', { ascending: true })
+
+      if (!active) return
+      setDetailHistoryLoading(false)
+      if (error) {
+        setDetailHistoryError('Riwayat penanganan belum tersedia. Jalankan pembaruan SQL terbaru di Supabase.')
+        return
+      }
+      setDetailHistoryError('')
+      setDetailHistory(data ?? [])
+    }
+
+    void muatRiwayat()
+    return () => { active = false }
+  }, [detail?.dbId, detail?.status, detail?.adminNote, detail?.statusPublikasiPeta])
 
   useEffect(() => {
     let active = true
@@ -210,12 +412,12 @@ function App() {
 
       if (!active || currentRevision !== eventRevision) return
       if (error) {
-        setSummaryError(`Gagal memuat ringkasan pengaduan: ${error.message}`)
+        setSummaryError(`Gagal memuat ringkasan laporan: ${error.message}`)
         setSummaryLiveStatus('error')
         return
       }
       if (!data) {
-        setSummaryError('Ringkasan pengaduan belum tersedia. Jalankan SQL terbaru dari supabase-schema.sql.')
+        setSummaryError('Ringkasan laporan belum tersedia. Jalankan SQL terbaru dari supabase-schema.sql.')
         setSummaryLiveStatus('error')
         return
       }
@@ -277,21 +479,47 @@ function App() {
     const muatLaporanPublik = async () => {
       const { data, error } = await supabase
         .from('report_map_entries')
-        .select('report_id,code,title,category,location,description,status,latitude,longitude,created_at')
+        .select('report_id,code,title,category,location,district,description,status,latitude,longitude,created_at')
         .neq('status', 'Selesai')
         .order('created_at', { ascending: false })
 
       if (!active) return
       if (error) {
-        setMapLoadError(`Gagal memuat peta pengaduan: ${error.message}`)
+        setMapLoadError(`Gagal memuat peta laporan: ${error.message}`)
         setMapLiveStatus('error')
         return
       }
 
       setMapLoadError('')
+      let publicReports = data ?? []
+      const photoResult = await supabase
+        .from('report_map_entries')
+        .select('report_id,photo_name,photo_path')
+
+      if (!active) return
+
+      if (!photoResult.error) {
+        setMapPhotoError('')
+        const photosById = new Map(
+          (photoResult.data ?? []).map(report => [report.report_id, report])
+        )
+        publicReports = publicReports.map(report => ({
+          ...report,
+          ...photosById.get(report.report_id)
+        }))
+      } else {
+        setMapPhotoError('Kolom foto belum tersedia. Jalankan pembaruan supabase-schema.sql di Supabase SQL Editor agar foto tampil.')
+      }
+
+      const reportsWithPhotos = await withPublicReportPhotoUrls(publicReports)
+      if (!active) return
+      const photoUrlError = reportsWithPhotos.find(report => report.photo_error)?.photo_error
+      if (photoUrlError) {
+        setMapPhotoError(`Gagal membuka foto laporan: ${photoUrlError}`)
+      }
       setMapReports(currentReports => {
-        const reportsById = new Map((data ?? []).map(report => [report.report_id, report]))
-        currentReports.forEach(report => reportsById.set(report.report_id, report))
+        const reportsById = new Map(currentReports.map(report => [report.report_id, report]))
+        reportsWithPhotos.forEach(report => reportsById.set(report.report_id, report))
         return [...reportsById.values()].sort(
           (first, second) => new Date(second.created_at) - new Date(first.created_at)
         )
@@ -310,12 +538,22 @@ function App() {
           ? payload.old.report_id
           : payload.new.report_id
 
-        setMapReports(currentReports => {
-          const nextReports = currentReports.filter(report => report.report_id !== reportId)
-          if (payload.eventType === 'DELETE' || payload.new.status === 'Selesai') return nextReports
-          return [payload.new, ...nextReports].sort(
+        if (payload.eventType === 'DELETE' || payload.new.status === 'Selesai') {
+          setMapReports(current => current.filter(report => report.report_id !== reportId))
+          return
+        }
+
+        void withPublicReportPhotoUrls([payload.new]).then(([reportWithPhoto]) => {
+          if (!active) return
+          if (reportWithPhoto.photo_error) {
+            setMapPhotoError(`Gagal membuka foto laporan: ${reportWithPhoto.photo_error}`)
+          }
+          setMapReports(current => [
+            reportWithPhoto,
+            ...current.filter(report => report.report_id !== reportId)
+          ].sort(
             (first, second) => new Date(second.created_at) - new Date(first.created_at)
-          )
+          ))
         })
       })
       .subscribe(status => {
@@ -386,16 +624,25 @@ function App() {
 
   const ubahForm = (e) => {
     const { name, type, value, checked } = e.target
+    const nextValue = type === 'checkbox' ? checked : value
+    if (name === 'kecamatan' && selectedLocation?.district && selectedLocation.district !== nextValue) {
+      setSelectedLocation(null)
+      setLocationPickerFeedback('Kecamatan berubah. Pilih ulang titik lokasi pada peta.')
+    }
     setForm(currentForm => ({
       ...currentForm,
-      [name]: type === 'checkbox' ? checked : value
+      [name]: nextValue,
+      ...(name === 'tampilkanDiPeta' && !nextValue ? { tampilkanFotoPublik: false } : {})
     }))
   }
 
   const pilihTitikLokasi = coordinates => {
     setSelectedLocation(coordinates)
+    if (coordinates?.district) {
+      setForm(current => ({ ...current, kecamatan: coordinates.district }))
+    }
     setLocationPickerFeedback(
-      coordinates ? '' : 'Titik harus berada di dalam batas perumahan Royal Ketintang Regency.'
+      coordinates ? `Titik dipilih di Kecamatan ${coordinates.district}.` : 'Pilih titik di dalam wilayah administrasi Kota Surabaya.'
     )
   }
 
@@ -407,8 +654,58 @@ function App() {
     mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 
+  const changePublicConsent = async (report, publicOnMap, publicPhoto = false) => {
+    if (!report?.dbId || publicationSaving) return
+    setPublicationSaving(true)
+    setStatusNotification('')
+    const { error } = await supabase.rpc('update_report_public_consent', {
+      p_report_id: report.dbId,
+      p_public_on_map: publicOnMap,
+      p_public_photo: publicOnMap ? publicPhoto : false
+    })
+    setPublicationSaving(false)
+
+    if (error) {
+      setStatusNotification(`Gagal memperbarui persetujuan publikasi: ${error.message}`)
+      return
+    }
+
+    const nextReviewStatus = publicOnMap
+      ? (report.statusPublikasiPeta === 'Ditolak' || !report.tampilkanDiPeta || (publicPhoto && !report.tampilkanFotoPublik) ? 'Menunggu Review' : report.statusPublikasiPeta)
+      : 'Tidak Diajukan'
+    const updateItem = item => ({
+      ...item,
+      tampilkanDiPeta: publicOnMap,
+      tampilkanFotoPublik: publicOnMap ? publicPhoto : false,
+      statusPublikasiPeta: nextReviewStatus
+    })
+    reportStatusesRef.current.set(report.dbId, { status: report.status, publicReviewStatus: nextReviewStatus, adminNote: report.adminNote ?? '' })
+    setLaporan(current => current.map(item => item.dbId === report.dbId ? updateItem(item) : item))
+    setDetail(current => current?.dbId === report.dbId ? updateItem(current) : current)
+    setStatusNotification(publicOnMap
+      ? 'Permintaan publikasi disimpan. Admin akan meninjau sebelum laporan tampil di peta.'
+      : 'Persetujuan publikasi dicabut. Laporan tidak lagi ditampilkan di peta publik.')
+  }
+
+  const enableBrowserNotifications = async () => {
+    if (typeof Notification === 'undefined') {
+      setBrowserNotificationPermission('unsupported')
+      return
+    }
+    try {
+      const permission = await Notification.requestPermission()
+      setBrowserNotificationPermission(permission)
+      setProfileFeedback(permission === 'granted'
+        ? 'Notifikasi browser berhasil diaktifkan.'
+        : 'Izin notifikasi belum diberikan oleh browser.')
+    } catch (error) {
+      setProfileFeedback(`Tidak dapat meminta izin notifikasi: ${error.message}`)
+    }
+  }
+
   const kirimLaporan = async (e) => {
     e.preventDefault()
+    if (reportSubmitting) return
 
     if (!user) {
       alert('Silakan masuk terlebih dahulu.')
@@ -417,113 +714,163 @@ function App() {
     }
 
     if (!selectedLocation) {
-      setLocationPickerFeedback('Pilih titik lokasi kejadian pada peta.')
+      setLocationPickerFeedback('Pilih titik lokasi kejadian pada peta Surabaya.')
       return
     }
 
-    const reportCode = `LW-${String(Date.now()).slice(-6)}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
-    const photoPath = foto
-      ? `${user.id}/${reportCode}.${reportImageExtensions[foto.type]}`
-      : null
-
-    if (foto) {
-      const { error: uploadError } = await supabase.storage
-        .from('report-photos')
-        .upload(photoPath, foto, {
-          cacheControl: '3600',
-          contentType: foto.type,
-          upsert: false
-        })
-
-      if (uploadError) {
-        alert(`Gagal mengunggah foto: ${uploadError.message}`)
-        return
-      }
+    if (form.tampilkanFotoPublik && !form.tampilkanDiPeta) {
+      setFormFeedback('Foto publik hanya dapat diaktifkan jika laporan ditampilkan di peta publik.')
+      return
     }
 
-    const { error } = await supabase.from('reports').insert({
-      code: reportCode,
-      user_id: user.id,
-      title: form.judul,
-      category: form.kategori,
-      location: form.lokasi,
-      house_number: form.nomorRumah.trim() || null,
-      description: form.deskripsi,
-      latitude: selectedLocation.latitude,
-      longitude: selectedLocation.longitude,
-      public_on_map: form.tampilkanDiPeta,
-      status: 'Menunggu',
-      photo_name: foto?.name ?? null,
-      photo_path: photoPath
-    })
+    if (!SURABAYA_DISTRICTS.some(item => item.name === form.kecamatan)) {
+      setFormFeedback('Pilih kecamatan tempat kerusakan terjadi.')
+      return
+    }
+    if (selectedLocation.district && selectedLocation.district !== form.kecamatan) {
+      setFormFeedback('Titik lokasi berada di kecamatan yang berbeda dari pilihan Anda.')
+      return
+    }
+    if (form.judul.trim().length < 4 || form.judul.trim().length > 120) {
+      setFormFeedback('Judul harus terdiri dari 4 sampai 120 karakter.')
+      return
+    }
+    if (!kategoriList.includes(form.kategori) && form.kategori !== 'Lainnya') {
+      setFormFeedback('Pilih kategori laporan yang tersedia.')
+      return
+    }
+    if (form.lokasi.trim().length < 3 || form.lokasi.trim().length > 200) {
+      setFormFeedback('Lokasi harus terdiri dari 3 sampai 200 karakter.')
+      return
+    }
+    if (form.deskripsi.trim().length < 5 || form.deskripsi.trim().length > 2000) {
+      setFormFeedback('Deskripsi harus terdiri dari 5 sampai 2.000 karakter.')
+      return
+    }
 
-    if (error) {
-      if (photoPath) {
+    setReportSubmitting(true)
+    setFormFeedback('')
+    let uploadedPhotoPath = null
+
+    try {
+      const reportCode = `LC-${String(Date.now()).slice(-6)}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
+      uploadedPhotoPath = foto
+        ? `${user.id}/${reportCode}.${reportImageExtensions[foto.type]}`
+        : null
+
+      if (foto) {
+        const { error: uploadError } = await supabase.storage
+          .from('report-photos')
+          .upload(uploadedPhotoPath, foto, {
+            cacheControl: '3600',
+            contentType: foto.type,
+            upsert: false
+          })
+
+        if (uploadError) throw new Error(`Gagal mengunggah foto: ${uploadError.message}`)
+      }
+
+      const { error } = await supabase.from('reports').insert({
+        code: reportCode,
+        user_id: user.id,
+        title: form.judul.trim(),
+        category: form.kategori,
+        location: form.lokasi.trim(),
+        district: form.kecamatan,
+        description: form.deskripsi.trim(),
+        latitude: selectedLocation.latitude,
+        longitude: selectedLocation.longitude,
+        public_on_map: form.tampilkanDiPeta,
+        public_photo: form.tampilkanFotoPublik,
+        public_map_review_status: form.tampilkanDiPeta ? 'Menunggu Review' : 'Tidak Diajukan',
+        status: 'Menunggu',
+        photo_name: foto?.name ?? null,
+        photo_path: uploadedPhotoPath
+      })
+
+      if (error) throw new Error(`Gagal menyimpan laporan: ${error.message}`)
+
+      void supabase.functions.invoke('notify-whatsapp', {
+        body: {
+          event: 'report_created',
+          report_code: reportCode
+        }
+      }).then(({ error: notificationError }) => {
+        if (notificationError) console.error('Gagal mengirim notifikasi WhatsApp:', notificationError)
+      }).catch(error => {
+        console.error('Gagal mengirim notifikasi WhatsApp:', error)
+      })
+
+      const { data: refreshedData, error: refreshError } = await supabase
+        .from('reports')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+
+      if (!refreshError && refreshedData) {
+        const refreshedReports = refreshedData.map(mapReportToUi)
+        reportStatusesRef.current = new Map(refreshedReports.map(item => [item.dbId, { status: item.status, publicReviewStatus: item.statusPublikasiPeta, adminNote: item.adminNote }]))
+        setLaporan(refreshedReports)
+      }
+
+      setForm({
+        judul: '',
+        kategori: '',
+        lokasi: '',
+        kecamatan: '',
+            deskripsi: '',
+        tampilkanDiPeta: false,
+        tampilkanFotoPublik: false
+      })
+      pilihFoto(null)
+      if (fotoInputRef.current) fotoInputRef.current.value = ''
+      setSelectedLocation(null)
+      setLocationPickerFeedback('')
+      setFormFeedback('Laporan berhasil dikirim. Kode laporan: ' + reportCode)
+      setMenu('riwayat')
+    } catch (error) {
+      if (uploadedPhotoPath) {
         const { error: cleanupError } = await supabase.storage
           .from('report-photos')
-          .remove([photoPath])
-
+          .remove([uploadedPhotoPath])
         if (cleanupError) {
-          alert(`Gagal menyimpan laporan: ${error.message}. Foto sementara juga gagal dihapus: ${cleanupError.message}`)
-          return
+          console.error('Gagal membersihkan foto sementara:', cleanupError)
         }
       }
-      alert(`Gagal menyimpan laporan: ${error.message}`)
-      return
-    }
-
-    void supabase.functions.invoke('notify-whatsapp', {
-      body: {
-        event: 'report_created',
-        report_code: reportCode
-      }
-    })
-
-    setForm({
-      judul: '',
-      kategori: '',
-      lokasi: '',
-      nomorRumah: '',
-      deskripsi: '',
-      tampilkanDiPeta: false
-    })
-    setFoto(null)
-    setSelectedLocation(null)
-    setLocationPickerFeedback('')
-    setMenu('riwayat')
-    alert('Pengaduan berhasil ditambahkan!')
-
-    // muat ulang daftar laporan
-    const { data } = await supabase
-      .from('reports')
-      .select('*')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
-    if (data) {
-      setLaporan(data.map((item) => ({
-        id: item.code,
-        judul: item.title,
-        kategori: item.category,
-        tanggal: new Date(item.created_at).toLocaleDateString('id-ID', {
-          day: 'numeric',
-          month: 'long',
-          year: 'numeric'
-        }),
-        status: item.status,
-        lokasi: item.location,
-        nomorRumah: item.house_number,
-        deskripsi: item.description,
-        foto: item.photo_name,
-        latitude: item.latitude,
-        longitude: item.longitude,
-        tampilkanDiPeta: item.public_on_map
-      })))
+      setFormFeedback(error.message || 'Terjadi kesalahan saat mengirim laporan.')
+    } finally {
+      setReportSubmitting(false)
     }
   }
 
   const masukDashboard = () => {
     setHalaman('dashboard')
     setMenu('dashboard')
+  }
+
+  const masukDenganGoogle = async () => {
+    if (authLoading) return
+
+    setAuthLoading(true)
+    setResetFeedback('')
+    try {
+      setAuthSessionPersistence(rememberMe)
+      sessionStorage.setItem(googleOAuthPendingKey, 'true')
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: window.location.origin }
+      })
+
+      if (error) {
+        sessionStorage.removeItem(googleOAuthPendingKey)
+        alert(`Gagal masuk dengan Google: ${error.message}`)
+      }
+    } catch (error) {
+      sessionStorage.removeItem(googleOAuthPendingKey)
+      alert(`Gagal masuk dengan Google: ${error.message || 'Terjadi kesalahan.'}`)
+    } finally {
+      setAuthLoading(false)
+    }
   }
 
   const statusWarna = (status) => {
@@ -559,9 +906,7 @@ function App() {
           </button>
 
           <div className="text-center mb-8">
-            <div className="brand-mark mx-auto text-white w-14 h-14 rounded-2xl flex items-center justify-center text-xl font-bold">
-              LW
-            </div>
+            <div className="brand-mark mx-auto text-white w-14 h-14 rounded-2xl flex items-center justify-center text-xl font-extrabold">LC</div>
 
             <h1 className="text-2xl font-bold mt-4">
               {isLogin ? 'Selamat Datang!' : 'Buat Akun Baru'}
@@ -569,8 +914,8 @@ function App() {
 
             <p className="text-slate-500 text-sm mt-2">
               {isLogin
-                ? 'Masuk ke akun LaporWarga Anda'
-                : 'Daftar untuk menggunakan layanan LaporWarga'}
+                ? 'Masuk ke akun LaporCak Anda'
+                : 'Daftar untuk menggunakan layanan LaporCak'}
             </p>
           </div>
 
@@ -687,14 +1032,40 @@ function App() {
             </div>
 
             {isLogin && (
-              <label className="remember-me">
+              <div className="space-y-2">
+                <label className="remember-me">
                 <input
                   type="checkbox"
                   checked={rememberMe}
                   onChange={(e) => setRememberMe(e.target.checked)}
                 />
-                <span>Ingat saya</span>
-              </label>
+                  <span>Ingat saya</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const normalizedEmail = email.trim().toLowerCase()
+                    if (!normalizedEmail) {
+                      setResetFeedback('Masukkan email terlebih dahulu.')
+                      return
+                    }
+                    setAuthLoading(true)
+                    setResetFeedback('')
+                    const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+                      redirectTo: `${window.location.origin}/`
+                    })
+                    setAuthLoading(false)
+                    setResetFeedback(error
+                      ? `Gagal mengirim tautan reset: ${error.message}`
+                      : 'Tautan reset password telah diminta. Periksa email dan folder spam.')
+                  }}
+                  disabled={authLoading}
+                  className="text-sm font-semibold text-teal-700 hover:text-teal-900 disabled:opacity-50"
+                >
+                  Lupa password?
+                </button>
+                {resetFeedback && <p className="text-xs text-slate-600" role="status">{resetFeedback}</p>}
+              </div>
             )}
 
             <button
@@ -705,10 +1076,26 @@ function App() {
             </button>
           </form>
 
+          <div className="my-6 flex items-center gap-3 text-xs font-medium text-slate-400" aria-hidden="true">
+            <span className="h-px flex-1 bg-slate-200" />
+            <span>atau lanjut dengan</span>
+            <span className="h-px flex-1 bg-slate-200" />
+          </div>
+
+          <button
+            type="button"
+            onClick={masukDenganGoogle}
+            disabled={authLoading}
+            className="flex w-full items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <span aria-hidden="true" className="text-lg font-bold text-[#4285f4]">G</span>
+            {authLoading ? 'Menghubungkan ke Google...' : 'Lanjutkan dengan Google'}
+          </button>
+
           <p className="text-center text-sm text-slate-500 mt-7">
             {isLogin ? 'Belum punya akun?' : 'Sudah punya akun?'}
             <button
-              onClick={() => setHalaman(isLogin ? 'register' : 'login')}
+              onClick={() => { setResetFeedback(''); setHalaman(isLogin ? 'register' : 'login') }}
               className="text-teal-700 font-bold ml-2"
             >
               {isLogin ? 'Daftar' : 'Masuk'}
@@ -718,6 +1105,61 @@ function App() {
           <p className="text-xs text-center text-slate-400 mt-5">
             Autentikasi terhubung ke Supabase.
           </p>
+        </div>
+      </div>
+    )
+  }
+
+  if (halaman === 'reset-password') {
+    return (
+      <div className="auth-page min-h-screen flex items-center justify-center p-5">
+        <div className="auth-card bg-white/90 w-full max-w-md rounded-3xl p-8">
+          <div className="text-center mb-8">
+            <div className="brand-mark mx-auto text-white w-14 h-14 rounded-2xl flex items-center justify-center text-xl font-extrabold">LC</div>
+            <h1 className="mt-4 text-2xl font-bold">Buat Password Baru</h1>
+            <p className="mt-2 text-sm text-slate-500">Masukkan password baru untuk akun LaporCak.</p>
+          </div>
+          <form
+            className="space-y-5"
+            onSubmit={async event => {
+              event.preventDefault()
+              if (newPassword.length < 8) {
+                setResetFeedback('Password baru minimal 8 karakter.')
+                return
+              }
+              if (newPassword !== confirmNewPassword) {
+                setResetFeedback('Konfirmasi password tidak sama.')
+                return
+              }
+              setAuthLoading(true)
+              setResetFeedback('')
+              const { error } = await supabase.auth.updateUser({ password: newPassword })
+              setAuthLoading(false)
+              if (error) {
+                setResetFeedback(`Gagal memperbarui password: ${error.message}`)
+                return
+              }
+              setPassword('')
+              setNewPassword('')
+              setConfirmNewPassword('')
+              setResetFeedback('Password berhasil diperbarui.')
+              setMenu('dashboard')
+              setHalaman('dashboard')
+            }}
+          >
+            <div>
+              <label className="mb-2 block text-sm font-semibold" htmlFor="new-password">Password baru</label>
+              <input id="new-password" type="password" minLength={8} autoComplete="new-password" required value={newPassword} onChange={event => setNewPassword(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3" />
+            </div>
+            <div>
+              <label className="mb-2 block text-sm font-semibold" htmlFor="confirm-new-password">Ulangi password baru</label>
+              <input id="confirm-new-password" type="password" minLength={8} autoComplete="new-password" required value={confirmNewPassword} onChange={event => setConfirmNewPassword(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3" />
+            </div>
+            {resetFeedback && <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-700" role="status">{resetFeedback}</p>}
+            <button type="submit" disabled={authLoading} className="btn-primary w-full rounded-xl py-3 font-bold text-white disabled:opacity-60">
+              {authLoading ? 'Menyimpan...' : 'Simpan Password Baru'}
+            </button>
+          </form>
         </div>
       </div>
     )
@@ -774,11 +1216,11 @@ function App() {
         <aside className="dashboard-sidebar w-full md:w-64 bg-white/90 border-r border-slate-200 p-5 md:min-h-screen md:sticky md:top-0 md:h-screen">
           <div className="flex items-center gap-3 mb-10">
             <div className="brand-mark text-white w-11 h-11 rounded-xl flex items-center justify-center font-bold text-xl">
-              LW
+              LC
             </div>
             <div>
-              <h1 className="font-bold text-xl text-slate-900">LaporWarga</h1>
-              <p className="text-xs text-slate-500">Portal Warga</p>
+              <h1 className="font-bold text-xl text-slate-900">LaporCak</h1>
+              <p className="text-xs text-slate-500">Infrastruktur Surabaya</p>
             </div>
           </div>
 
@@ -787,7 +1229,7 @@ function App() {
           <div className="space-y-2">
             {[
               ['dashboard', '🏠', 'Dashboard'],
-              ['buat', '📝', 'Buat Pengaduan'],
+              ['buat', '📝', 'Buat Laporan'],
               ['riwayat', '📋', 'Riwayat Laporan'],
               ['profil', '👤', 'Profil Saya']
             ].map(([id, icon, label]) => (
@@ -796,6 +1238,10 @@ function App() {
                 onClick={() => {
                   setMenu(id)
                   setDetail(null)
+                  if (id === 'profil') {
+                    setProfileName(nama)
+                    setProfileFeedback('')
+                  }
                 }}
                 className={`menu-item w-full text-left px-4 py-3 rounded-xl font-medium flex gap-3 ${
                   menu === id ? 'menu-active text-white' : 'text-slate-600 hover:bg-teal-50'
@@ -810,8 +1256,8 @@ function App() {
           <div className="mt-10 border-t pt-5">
             <button
               onClick={async () => {
-                await supabase.auth.signOut()
-                setHalaman('beranda')
+                const { error } = await supabase.auth.signOut()
+                if (error) alert(`Gagal keluar: ${error.message}`)
               }}
               className="w-full text-left px-4 py-3 text-red-600 hover:bg-red-50 rounded-xl"
             >
@@ -825,10 +1271,10 @@ function App() {
           {/* HEADER */}
           <div className="flex flex-wrap justify-between items-center gap-4 mb-8">
             <div>
-              <p className="text-sm text-slate-500">Portal Pengaduan Masyarakat</p>
+              <p className="text-sm text-slate-500">Portal Infrastruktur Kota Surabaya</p>
               <h2 className="text-2xl md:text-3xl font-bold mt-1 tracking-tight">
                 {menu === 'dashboard' && 'Dashboard'}
-                {menu === 'buat' && 'Buat Pengaduan'}
+                {menu === 'buat' && 'Buat Laporan'}
                 {menu === 'riwayat' && 'Riwayat Laporan'}
                 {menu === 'profil' && 'Profil Saya'}
               </h2>
@@ -845,6 +1291,13 @@ function App() {
             </div>
           </div>
 
+          {statusNotification && (
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900" role="status">
+              <span>{statusNotification}</span>
+              <button type="button" onClick={() => setStatusNotification('')} className="font-bold text-teal-800">Tutup</button>
+            </div>
+          )}
+
           {/* DASHBOARD */}
           {menu === 'dashboard' && (
             <>
@@ -857,17 +1310,17 @@ function App() {
                   onClick={() => setMenu('buat')}
                   className="btn-light mt-6 bg-white text-slate-900 px-5 py-3 rounded-xl font-bold"
                 >
-                  + Buat Pengaduan
+                  + Buat Laporan
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 mb-8">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mb-8">
                 {[
                   ['Total Laporan', total, '📋', 'bg-sky-50'],
                   ['Menunggu', menunggu, '⏳', 'bg-amber-50'],
                   ['Diproses', diproses, '🔧', 'bg-indigo-50'],
                   ['Selesai', selesai, '✅', 'bg-emerald-50']
-                ].slice(0, 3).map(([label, angka, icon, warna], i) => (
+                ].map(([label, angka, icon, warna], i) => (
                   <div
                     key={label}
                     className="reveal"
@@ -899,7 +1352,7 @@ function App() {
 
                 {laporan.length === 0 && (
                   <p className="text-slate-400 text-sm py-6 text-center">
-                    Belum ada laporan. Yuk buat pengaduan pertamamu!
+                    Belum ada laporan. Yuk buat laporan pertamamu!
                   </p>
                 )}
 
@@ -924,7 +1377,7 @@ function App() {
           {menu === 'buat' && (
             <div className="dashboard-panel reveal bg-white rounded-2xl p-6 md:p-8 max-w-3xl">
               <div className="mb-7">
-                <h3 className="text-xl font-bold">Formulir Pengaduan</h3>
+                <h3 className="text-xl font-bold">Formulir Laporan Infrastruktur</h3>
                 <p className="text-sm text-slate-500 mt-2">
                   Isi informasi laporan dengan jelas dan benar.
                 </p>
@@ -932,19 +1385,21 @@ function App() {
 
               <form onSubmit={kirimLaporan} className="space-y-5">
                 <div>
-                  <label className="block font-semibold text-sm mb-2">Judul Pengaduan</label>
+                  <label className="block font-semibold text-sm mb-2">Judul Laporan</label>
                   <input
                     name="judul"
                     value={form.judul}
                     onChange={ubahForm}
                     required
+                    maxLength={120}
+                    minLength={4}
                     placeholder="Contoh: Jalan rusak di RT 03"
                     className="w-full border border-slate-200 rounded-xl px-4 py-3 outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-sm mb-2">Kategori Pengaduan</label>
+                  <label className="block font-semibold text-sm mb-2">Kategori Infrastruktur</label>
                   <select
                     name="kategori"
                     value={form.kategori}
@@ -953,14 +1408,23 @@ function App() {
                     className="w-full border border-slate-200 rounded-xl px-4 py-3 bg-white outline-none"
                   >
                     <option value="">Pilih kategori</option>
-                    <option>Infrastruktur</option>
-                    <option>Lingkungan</option>
-                    <option>Keamanan</option>
-                    <option>Fasilitas Umum</option>
-                    <option>Pelayanan Publik</option>
-                    <option>Sosial</option>
-                    <option>Lainnya</option>
+                    {kategoriList.map(kategori => <option key={kategori} value={kategori}>{kategori}</option>)}
                   </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-sm mb-2">Kecamatan</label>
+                  <select
+                    name="kecamatan"
+                    value={form.kecamatan}
+                    onChange={ubahForm}
+                    required
+                    className="w-full border border-slate-200 rounded-xl px-4 py-3 bg-white outline-none"
+                  >
+                    <option value="">Pilih kecamatan di Surabaya</option>
+                    {SURABAYA_DISTRICTS.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+                  </select>
+                  <p className="mt-2 text-xs text-slate-500">Pilih kecamatan, lalu tandai titik kerusakan pada peta.</p>
                 </div>
 
                 <div>
@@ -970,49 +1434,61 @@ function App() {
                     value={form.lokasi}
                     onChange={ubahForm}
                     required
-                    placeholder="Contoh: Jalan Royal Ketintang, dekat pos satpam"
+                    minLength={3}
+                    maxLength={200}
+                    placeholder="Contoh: Jalan Ahmad Yani, depan halte Margorejo"
                     className="w-full border border-slate-200 rounded-xl px-4 py-3 outline-none"
                   />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-sm mb-2" htmlFor="nomor-rumah">
-                    Nomor Rumah (Opsional)
-                  </label>
-                  <input
-                    id="nomor-rumah"
-                    name="nomorRumah"
-                    value={form.nomorRumah}
-                    onChange={ubahForm}
-                    maxLength={40}
-                    placeholder="Isi jika pengaduan berkaitan dengan rumah"
-                    className="w-full border border-slate-200 rounded-xl px-4 py-3 outline-none"
-                  />
-                  <p className="mt-2 text-xs text-slate-500">
-                    Nomor rumah hanya dapat dilihat oleh Anda dan admin.
-                  </p>
                 </div>
 
                 <div>
                   <label className="block font-semibold text-sm mb-2">Titik Lokasi Kejadian</label>
                   <p className="text-sm text-slate-500 mb-3">
-                    Klik lokasi kejadian pada peta. Titik harus berada di dalam Royal Ketintang Regency.
+                    Klik titik kerusakan pada peta Surabaya. Pastikan kecamatan sesuai dengan lokasi kejadian.
                   </p>
                   <div className="report-location-picker">
                     <Suspense fallback={<div className="map-loading">Memuat peta...</div>}>
-                      <HousingMap
-                        location={housingLocation}
-                        bounds={housingMapBounds}
+                      <SurabayaMap
+                        location={SURABAYA_CENTER}
+                        bounds={SURABAYA_BOUNDS}
                         picker
                         selectedLocation={selectedLocation}
+                        selectedDistrict={form.kecamatan}
                         onLocationSelect={pilihTitikLokasi}
                       />
                     </Suspense>
                   </div>
                   {selectedLocation ? (
-                    <p className="text-sm text-emerald-700 mt-2" role="status">
-                      Titik dipilih: {selectedLocation.latitude.toFixed(6)}, {selectedLocation.longitude.toFixed(6)}
-                    </p>
+                    <>
+                      <p className="text-sm text-emerald-700 mt-2" role="status">
+                        Titik dipilih di Kecamatan {selectedLocation.district}: {formatKoordinat(selectedLocation.latitude)}, {formatKoordinat(selectedLocation.longitude)}
+                      </p>
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <a
+                          href={urlStreetView(selectedLocation)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="location-street-view-link inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
+                        >
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z" />
+                            <circle cx="12" cy="10" r="2.5" />
+                          </svg>
+                          Lihat lokasi (Street View)
+                        </a>
+                        <a
+                          href={urlGoogleMaps(selectedLocation)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center rounded-xl border border-teal-200 bg-white px-4 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-50"
+                        >
+                          Buka di Google Maps
+                        </a>
+                      </div>
+                      <p className="mt-2 text-xs text-slate-500">
+                        Terbuka di tab baru, gunakan untuk memastikan titik sesuai dengan lokasi kejadian.
+                      </p>
+                    </>
                   ) : (
                     <p className={locationPickerFeedback ? 'text-sm text-red-600 mt-2' : 'text-sm text-slate-500 mt-2'} role="status">
                       {locationPickerFeedback || 'Belum ada titik lokasi yang dipilih.'}
@@ -1021,12 +1497,14 @@ function App() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-sm mb-2">Deskripsi Pengaduan</label>
+                  <label className="block font-semibold text-sm mb-2">Deskripsi Kerusakan</label>
                   <textarea
                     name="deskripsi"
                     value={form.deskripsi}
                     onChange={ubahForm}
                     required
+                    minLength={5}
+                    maxLength={2000}
                     rows="5"
                     placeholder="Jelaskan permasalahan yang ingin dilaporkan..."
                     className="w-full border border-slate-200 rounded-xl px-4 py-3 outline-none"
@@ -1036,6 +1514,7 @@ function App() {
                 <div>
                   <label className="block font-semibold text-sm mb-2">Foto Bukti (Opsional)</label>
                   <input
+                    ref={fotoInputRef}
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
                     onChange={(e) => {
@@ -1043,24 +1522,36 @@ function App() {
                       if (selectedFile && !reportImageExtensions[selectedFile.type]) {
                         alert('Pilih foto berformat JPG, PNG, atau WebP.')
                         e.target.value = ''
-                        setFoto(null)
+                        pilihFoto(null)
+                        setForm(currentForm => ({ ...currentForm, tampilkanFotoPublik: false }))
                         return
                       }
                       if (selectedFile && selectedFile.size > maxReportImageSize) {
                         alert('Ukuran foto maksimal 5 MB.')
                         e.target.value = ''
-                        setFoto(null)
+                        pilihFoto(null)
+                        setForm(currentForm => ({ ...currentForm, tampilkanFotoPublik: false }))
                         return
                       }
-                      setFoto(selectedFile)
+                      pilihFoto(selectedFile)
+                      if (!selectedFile) {
+                        setForm(currentForm => ({ ...currentForm, tampilkanFotoPublik: false }))
+                      }
                     }}
                     className="w-full border border-dashed border-slate-300 rounded-xl p-3 text-sm bg-slate-50"
                   />
                   <p className="text-xs text-slate-400 mt-2">
-                    JPG, PNG, atau WebP maksimal 5 MB. Foto tersimpan privat dan hanya dapat dilihat pengirim serta admin.
+                    JPG, PNG, atau WebP maksimal 5 MB. Foto bersifat privat secara default dan hanya akan tampil publik jika Anda mengizinkannya secara terpisah.
                   </p>
                   {foto && (
-                    <p className="text-sm text-emerald-700 mt-2">File dipilih: {foto.name}</p>
+                    <div className="mt-3 flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                      {fotoPreviewUrl && <img src={fotoPreviewUrl} alt="Pratinjau foto bukti" className="h-16 w-16 rounded-lg object-cover" />}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-slate-700">{foto.name}</p>
+                        <p className="text-xs text-slate-500">{(foto.size / 1024 / 1024).toFixed(2)} MB</p>
+                      </div>
+                      <button type="button" onClick={() => { pilihFoto(null); if (fotoInputRef.current) fotoInputRef.current.value = ''; setForm(currentForm => ({ ...currentForm, tampilkanFotoPublik: false })) }} className="rounded-lg px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50">Hapus</button>
+                    </div>
                   )}
                 </div>
 
@@ -1072,19 +1563,42 @@ function App() {
                     onChange={ubahForm}
                   />
                   <span>
-                    <strong>Tampilkan di peta publik secara real-time</strong>
+                    <strong>Tampilkan laporan di peta publik</strong>
                     <span>
-                      Lokasi, judul, kategori, dan keterangan dapat dilihat semua pengunjung. Jangan sertakan data pribadi.
+                      Lokasi, judul, kategori, dan keterangan dapat dilihat semua pengunjung. Foto tetap privat kecuali Anda memberi izin terpisah.
                     </span>
                   </span>
                 </label>
 
+                <label className={`public-map-consent ${!form.tampilkanDiPeta ? 'opacity-60' : ''}`}>
+                  <input
+                    type="checkbox"
+                    name="tampilkanFotoPublik"
+                    checked={form.tampilkanFotoPublik}
+                    disabled={!form.tampilkanDiPeta || !foto}
+                    onChange={ubahForm}
+                  />
+                  <span>
+                    <strong>Izinkan foto bukti ditampilkan secara publik (opsional)</strong>
+                    <span>
+                      Foto tetap privat secara default. Centang ini hanya jika foto tidak memuat wajah, nomor rumah, atau informasi pribadi.
+                    </span>
+                  </span>
+                </label>
+
+                {formFeedback && (
+                  <p className={`rounded-xl px-4 py-3 text-sm ${formFeedback.startsWith('Laporan berhasil') ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-700'}`} role="status">
+                    {formFeedback}
+                  </p>
+                )}
+
                 <div className="flex flex-wrap gap-3 pt-3">
                   <button
                     type="submit"
-                    className="btn-primary text-white px-6 py-3 rounded-xl font-bold"
+                    disabled={reportSubmitting}
+                    className="btn-primary text-white px-6 py-3 rounded-xl font-bold disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    Kirim Pengaduan
+                    {reportSubmitting ? 'Mengirim...' : 'Kirim Laporan'}
                   </button>
                   <button
                     type="button"
@@ -1101,10 +1615,34 @@ function App() {
           {/* RIWAYAT */}
           {menu === 'riwayat' && (
             <div className="dashboard-panel reveal bg-white rounded-2xl p-6">
-              <h3 className="font-bold text-lg mb-5">Daftar Pengaduan Saya</h3>
+              <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h3 className="font-bold text-lg">Riwayat Laporan Saya</h3>
+                  <p className="mt-1 text-sm text-slate-500">Cari laporan, saring berdasarkan status, atau unduh riwayat.</p>
+                </div>
+                <button type="button" onClick={() => exportMyReportsCsv(filteredMyReports)} disabled={filteredMyReports.length === 0} className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">Unduh CSV</button>
+              </div>
+              <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <label className="text-sm font-semibold text-slate-600">Cari laporan
+                  <input type="search" value={historySearch} onChange={event => { setHistorySearch(event.target.value); setHistoryPage(1) }} placeholder="Kode, judul, kategori, lokasi, kecamatan" className="mt-1 block w-full rounded-xl border border-slate-200 px-4 py-2.5" />
+                </label>
+                <label className="text-sm font-semibold text-slate-600">Filter status
+                  <select value={historyStatusFilter} onChange={event => { setHistoryStatusFilter(event.target.value); setHistoryPage(1) }} className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5">
+                    {['Semua status', 'Menunggu', 'Diproses', 'Selesai'].map(status => <option key={status} value={status}>{status}</option>)}
+                  </select>
+                </label>
+                <label className="text-sm font-semibold text-slate-600">Filter kecamatan
+                  <select value={historyDistrictFilter} onChange={event => { setHistoryDistrictFilter(event.target.value); setHistoryPage(1) }} className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5">
+                    <option value="Semua kecamatan">Semua kecamatan</option>
+                    {SURABAYA_DISTRICTS.map(district => <option key={district.name} value={district.name}>{district.name}</option>)}
+                  </select>
+                </label>
+              </div>
 
               {laporan.length === 0 ? (
                 <p className="text-slate-500 py-8 text-center">Belum ada laporan.</p>
+              ) : filteredMyReports.length === 0 ? (
+                <p className="text-slate-500 py-8 text-center">Tidak ada laporan yang cocok dengan pencarian atau filter.</p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm text-left">
@@ -1118,7 +1656,7 @@ function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {laporan.map((item) => (
+                      {paginatedMyReports.map((item) => (
                         <tr key={item.id} className="row-hover border-t">
                           <td className="p-4 font-semibold">{item.id}</td>
                           <td className="p-4">{item.judul}</td>
@@ -1130,7 +1668,15 @@ function App() {
                           </td>
                           <td className="p-4">
                             <button
-                              onClick={() => setDetail(item)}
+                              onClick={() => {
+                                const selectionChanged = detail?.dbId !== item.dbId
+                                setDetail(item)
+                                if (selectionChanged) {
+                                  setDetailHistory([])
+                                  setDetailHistoryError('')
+                                  setDetailHistoryLoading(true)
+                                }
+                              }}
                               className="text-teal-700 font-semibold"
                             >
                               Lihat
@@ -1140,6 +1686,16 @@ function App() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+              )}
+              {filteredMyReports.length > 0 && (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                  <p className="text-sm text-slate-500">Menampilkan {(safeHistoryPage - 1) * historyPageSize + 1}–{Math.min(safeHistoryPage * historyPageSize, filteredMyReports.length)} dari {filteredMyReports.length} laporan</p>
+                  <div className="flex items-center gap-2">
+                    <button type="button" disabled={safeHistoryPage <= 1} onClick={() => setHistoryPage(page => Math.max(1, page - 1))} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold disabled:opacity-40">Sebelumnya</button>
+                    <span className="px-2 text-sm font-semibold text-slate-600">{safeHistoryPage} / {historyPageCount}</span>
+                    <button type="button" disabled={safeHistoryPage >= historyPageCount} onClick={() => setHistoryPage(page => Math.min(historyPageCount, page + 1))} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold disabled:opacity-40">Berikutnya</button>
+                  </div>
                 </div>
               )}
 
@@ -1152,12 +1708,64 @@ function App() {
                   <p className="mt-3 font-semibold">{detail.judul}</p>
                   <p className="text-sm mt-2">Kategori: {detail.kategori}</p>
                   <p className="text-sm mt-2">Lokasi: {detail.lokasi}</p>
-                  {detail.nomorRumah && (
-                    <p className="text-sm mt-2">Nomor rumah: {detail.nomorRumah}</p>
-                  )}
+                  {detail.kecamatan && <p className="text-sm mt-2">Kecamatan: {detail.kecamatan}</p>}
                   <p className="text-sm mt-2">Deskripsi: {detail.deskripsi || 'Data contoh'}</p>
                   <p className="text-sm mt-2">Status: {detail.status}</p>
                   <p className="text-xs text-slate-500 mt-2">Tanggal: {detail.tanggal}</p>
+                  {detail.adminNote && (
+                    <div className="mt-4 rounded-xl border border-teal-100 bg-white p-4">
+                      <p className="text-sm font-bold text-teal-800">Catatan admin</p>
+                      <p className="mt-1 text-sm text-slate-700">{detail.adminNote}</p>
+                    </div>
+                  )}
+                  <div className="mt-4 rounded-xl border border-teal-100 bg-white p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <p className="font-bold text-teal-800">Pengaturan publikasi peta</p>
+                        <p className="mt-1 text-sm text-slate-600">Status: <strong>{detail.statusPublikasiPeta}</strong></p>
+                        <p className="mt-1 text-xs text-slate-500">Lokasi hanya tampil setelah disetujui admin. Foto membutuhkan izin terpisah.</p>
+                      </div>
+                      {detail.tampilkanDiPeta ? (
+                        <div className="flex flex-wrap gap-2">
+                          {detail.statusPublikasiPeta === 'Ditolak' && (
+                            <button type="button" disabled={publicationSaving} onClick={() => void changePublicConsent(detail, true, detail.tampilkanFotoPublik)} className="rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">{publicationSaving ? 'Menyimpan...' : 'Ajukan ulang'}</button>
+                          )}
+                          <button type="button" disabled={publicationSaving} onClick={() => void changePublicConsent(detail, false, false)} className="rounded-lg border border-rose-200 px-3 py-2 text-sm font-semibold text-rose-700 disabled:opacity-50">{publicationSaving ? 'Menyimpan...' : 'Tarik dari peta'}</button>
+                        </div>
+                      ) : (
+                        <button type="button" disabled={publicationSaving} onClick={() => void changePublicConsent(detail, true, false)} className="rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">{publicationSaving ? 'Menyimpan...' : detail.statusPublikasiPeta === 'Ditolak' ? 'Ajukan ulang' : 'Ajukan ke peta'}</button>
+                      )}
+                    </div>
+                    {detail.tampilkanDiPeta && detail.adaFoto && (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                        <div>
+                          <p className="text-sm font-semibold text-slate-700">Publikasi foto bukti</p>
+                          <p className="text-xs text-slate-500">{detail.tampilkanFotoPublik ? 'Foto saat ini diizinkan untuk tampil publik.' : 'Foto tetap privat.'}</p>
+                        </div>
+                        <button type="button" disabled={publicationSaving} onClick={() => void changePublicConsent(detail, true, !detail.tampilkanFotoPublik)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50">{detail.tampilkanFotoPublik ? 'Jadikan foto privat' : 'Ajukan publikasi foto'}</button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="mt-5 border-t border-teal-100 pt-4">
+                    <h5 className="font-bold">Riwayat penanganan</h5>
+                    {detailHistoryLoading ? (
+                      <p className="mt-2 text-sm text-slate-500">Memuat riwayat...</p>
+                    ) : detailHistoryError ? (
+                      <p className="mt-2 text-sm text-amber-700">{detailHistoryError}</p>
+                    ) : detailHistory.length === 0 ? (
+                      <p className="mt-2 text-sm text-slate-500">Belum ada catatan aktivitas.</p>
+                    ) : (
+                      <ol className="mt-3 space-y-3">
+                        {detailHistory.map(activity => (
+                          <li key={activity.id} className="border-l-2 border-teal-200 pl-3">
+                            <p className="text-sm font-semibold">{activity.event_type === 'DIBUAT' ? 'Laporan diterima' : activity.event_type === 'STATUS' ? `Status: ${activity.status}` : activity.event_type === 'PUBLIKASI' ? 'Moderasi publikasi peta' : 'Catatan admin diperbarui'}</p>
+                            {activity.note && <p className="mt-1 text-sm text-slate-600">{activity.note}</p>}
+                            <time className="mt-1 block text-xs text-slate-400">{new Date(activity.created_at).toLocaleString('id-ID')}</time>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1168,31 +1776,74 @@ function App() {
             <div className="dashboard-panel reveal bg-white rounded-2xl p-6 max-w-2xl">
               <div className="flex items-center gap-4 mb-8">
                 <div className="avatar w-16 h-16 text-white rounded-full flex items-center justify-center text-2xl font-bold">
-                  {nama.charAt(0).toUpperCase()}
+                  {(nama || 'W').charAt(0).toUpperCase()}
                 </div>
                 <div>
                   <h3 className="font-bold text-xl">{nama}</h3>
-                  <p className="text-sm text-slate-500">Akun Warga</p>
+                  <p className="text-sm text-slate-500">{user?.email || 'Akun Warga'}</p>
                 </div>
               </div>
 
-              <label className="block text-sm font-semibold mb-2">Nama Lengkap</label>
-              <input
-                value={nama}
-                onChange={(e) => setNama(e.target.value)}
-                className="w-full border border-slate-200 rounded-xl px-4 py-3"
-              />
-
-              <p className="text-xs text-slate-400 mt-3">
-                Perubahan ini hanya tersimpan sementara di tampilan aplikasi.
-              </p>
-
-              <button
-                onClick={() => alert('Profil diperbarui pada tampilan.')}
-                className="btn-primary mt-6 text-white px-6 py-3 rounded-xl font-semibold"
+              <form
+                onSubmit={async event => {
+                  event.preventDefault()
+                  const normalizedName = profileName.trim()
+                  if (normalizedName.length < 3) {
+                    setProfileFeedback('Nama minimal 3 karakter.')
+                    return
+                  }
+                  setProfileSaving(true)
+                  setProfileFeedback('')
+                  const { data, error } = await supabase.auth.updateUser({
+                    data: { full_name: normalizedName }
+                  })
+                  setProfileSaving(false)
+                  if (error) {
+                    setProfileFeedback(`Gagal menyimpan profil: ${error.message}`)
+                    return
+                  }
+                  setNama(data.user?.user_metadata?.full_name || normalizedName)
+                  setProfileFeedback('Profil berhasil disimpan.')
+                }}
+                className="space-y-4"
               >
-                Simpan Profil
-              </button>
+                <div>
+                  <label className="block text-sm font-semibold mb-2" htmlFor="profile-full-name">Nama Lengkap</label>
+                  <input
+                    id="profile-full-name"
+                    value={profileName}
+                    onChange={event => setProfileName(event.target.value)}
+                    maxLength={80}
+                    required
+                    className="w-full border border-slate-200 rounded-xl px-4 py-3"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold mb-2">Email</label>
+                  <input value={user?.email ?? ''} readOnly className="w-full border border-slate-200 rounded-xl px-4 py-3 bg-slate-50 text-slate-500" />
+                  <p className="mt-1 text-xs text-slate-400">Email akun tidak dapat diubah dari halaman ini.</p>
+                </div>
+                {profileFeedback && (
+                  <p className={`rounded-xl px-4 py-3 text-sm ${profileFeedback.startsWith('Profil berhasil') ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-700'}`} role="status">
+                    {profileFeedback}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={profileSaving}
+                  className="btn-primary mt-2 text-white px-6 py-3 rounded-xl font-semibold disabled:opacity-60"
+                >
+                  {profileSaving ? 'Menyimpan...' : 'Simpan Profil'}
+                </button>
+              </form>
+              <div className="mt-8 border-t border-slate-100 pt-6">
+                <h4 className="font-bold text-slate-800">Notifikasi perubahan status</h4>
+                <p className="mt-1 text-sm text-slate-500">Aktifkan notifikasi browser agar mendapat pemberitahuan saat status laporan berubah, saat halaman tetap terbuka di latar belakang.</p>
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <button type="button" disabled={browserNotificationPermission === 'granted' || browserNotificationPermission === 'unsupported'} onClick={() => void enableBrowserNotifications()} className="rounded-xl border border-teal-200 px-4 py-2.5 text-sm font-semibold text-teal-800 disabled:cursor-not-allowed disabled:opacity-50">{browserNotificationPermission === 'granted' ? 'Notifikasi aktif' : browserNotificationPermission === 'unsupported' ? 'Tidak didukung browser' : 'Aktifkan notifikasi browser'}</button>
+                  <span className="text-xs text-slate-500">Izin: {browserNotificationPermission}</span>
+                </div>
+              </div>
             </div>
           )}
         </main>
@@ -1200,399 +1851,183 @@ function App() {
     )
   }
 
-  // BERANDA
+  // BERANDA LAPORCAK
   return (
-    <div className="site-shell min-h-screen text-slate-800">
+    <div className="laporcak-site min-h-screen text-slate-800">
       {progressBar}
 
-      <nav className={`site-nav ${scrolled ? 'is-scrolled' : ''}`}>
-        <div className="site-nav-inner max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="brand-mark text-white w-11 h-11 rounded-xl flex items-center justify-center font-bold text-xl">
-              LW
-            </div>
-            <div>
-              <h1 className="font-bold text-xl text-slate-900 tracking-tight">LaporWarga</h1>
-              <p className="text-xs text-slate-500">Pelayanan Pengaduan Masyarakat</p>
-            </div>
-          </div>
-
-          <div className="site-links hidden md:flex items-center gap-8 text-sm font-medium text-slate-600">
+      <nav className={`laporcak-nav ${scrolled ? 'is-scrolled' : ''}`}>
+        <div className="laporcak-nav-inner">
+          <a className="laporcak-brand" href="#beranda" aria-label="LaporCak beranda">
+            <span className="laporcak-brand-mark">LC</span>
+            <span><strong>LaporCak</strong><small>Suara Warga, Aksi Nyata</small></span>
+          </a>
+          <div className="laporcak-nav-links">
             <a href="#beranda">Beranda</a>
-            <a href="#layanan">Layanan</a>
-            <a href="#peta">Peta</a>
+            <a href="#layanan">Jenis Kerusakan</a>
+            <a href="#peta">Peta Surabaya</a>
             <a href="#cara-kerja">Cara Kerja</a>
             <a href="#statistik">Statistik</a>
-            <a href="#tentang">Tentang</a>
           </div>
-
-          <div className="flex gap-2">
-            <button
-              onClick={() => setHalaman('login')}
-              className="nav-login px-4 py-2 text-slate-700 font-semibold rounded-xl"
-            >
-              Masuk
-            </button>
-            <button
-              onClick={() => setHalaman('register')}
-              className="nav-signup btn-primary px-5 py-2 text-white rounded-xl font-semibold"
-            >
-              Daftar
-            </button>
+          <div className="laporcak-nav-actions">
+            <button className="laporcak-login" onClick={() => setHalaman('login')}>Masuk</button>
+            <button className="laporcak-primary" onClick={() => setHalaman('register')}>Buat Laporan <span>↗</span></button>
           </div>
         </div>
       </nav>
 
-      {/* HERO */}
-      <section id="beranda" className="hero-section">
-        <div className="aurora" aria-hidden="true">
-          <i className="blob blob-a" />
-          <i className="blob blob-b" />
-          <i className="blob blob-c" />
-        </div>
-        <div className="hero-grid" aria-hidden="true" />
-
-        <div className="hero-inner max-w-7xl mx-auto px-6 py-24 grid md:grid-cols-2 gap-14 items-center">
-          <div className="hero-copy">
-            <span className="hero-badge px-4 py-2 rounded-full text-sm">
-              Platform Pengaduan Masyarakat
-            </span>
-
-            <h2 className="hero-title text-4xl md:text-5xl xl:text-6xl font-extrabold leading-[1.05] mt-7">
-              Suarakan Aspirasi,
-              <br />
-              <span className="gradient-text">Bangun Desa</span> Lebih Baik.
-            </h2>
-
-            <p className="hero-description mt-6 leading-relaxed max-w-lg text-lg">
-              Laporkan permasalahan di lingkungan desa dengan mudah,
-              transparan, dan dapat dipantau langsung melalui LaporWarga.
-            </p>
-
-            <div className="flex flex-wrap gap-3 mt-9">
-              <button
-                onClick={() => setHalaman('login')}
-                className="hero-cta bg-white text-slate-900 px-7 py-3.5 rounded-xl font-bold"
-              >
-                Buat Pengaduan →
-              </button>
-              <a href="#cara-kerja" className="hero-ghost px-7 py-3.5 rounded-xl font-semibold">
-                Lihat Cara Kerja
-              </a>
-            </div>
-
-            <div className="hero-trust mt-10 flex items-center gap-3 text-sm">
-              <span className="pulse-dot" />
-              Laporan dipantau secara transparan, real-time.
-            </div>
-          </div>
-
-          <div className="summary-card glass-card rounded-3xl p-7 text-slate-800">
-            <div className="flex items-center justify-between mb-5">
-              <h3 className="font-bold text-lg">Ringkasan Pengaduan</h3>
-              <span className="live-chip">
-                ● {summaryLiveStatus === 'live' ? 'Live' : summaryLiveStatus === 'error' ? 'Terputus' : 'Memuat'}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              {[
-                [reportSummary?.total_count, 'Total Laporan', 'bg-sky-50 text-sky-700'],
-                [reportSummary?.processing_count, 'Diproses', 'bg-indigo-50 text-indigo-700'],
-                [reportSummary?.completed_count, 'Selesai', 'bg-emerald-50 text-emerald-700'],
-                [reportSummary?.pending_count, 'Menunggu', 'bg-amber-50 text-amber-700']
-              ].map(([angka, label, warna]) => (
-                <div key={label} className={`summary-stat ${warna} p-5 rounded-2xl`}>
-                  <p className="text-sm">{label}</p>
-                  <h3 className="text-3xl font-bold mt-2">
-                    {angka === undefined ? '—' : <CountUp to={angka} />}
-                  </h3>
-                </div>
-              ))}
-            </div>
-            {summaryError && <p className="text-xs text-rose-600 mt-4" role="status">{summaryError}</p>}
-          </div>
-        </div>
-
-        <div className="scroll-hint" aria-hidden="true">
-          <span />
-        </div>
-      </section>
-
-      {/* MARQUEE */}
-      <div className="marquee" aria-label="Kategori pengaduan">
-        <div className="marquee-track">
-          {[...kategoriList, ...kategoriList].map((k, i) => (
-            <span key={i} className="marquee-item">
-              <i /> {k}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      {/* LAYANAN */}
-      <section id="layanan" className="services-section max-w-7xl mx-auto px-6 py-28">
-        <div className="text-center mb-14 reveal">
-          <p className="section-kicker text-teal-700 font-bold text-sm">LAYANAN KAMI</p>
-          <h2 className="section-title text-3xl md:text-4xl font-extrabold mt-3">
-            Layanan untuk Masyarakat
-          </h2>
-          <p className="text-slate-500 mt-4 max-w-xl mx-auto">
-            Sampaikan aspirasi dan pantau laporan dengan lebih mudah.
-          </p>
-        </div>
-
-        <div className="grid md:grid-cols-3 gap-6">
-          {[
-            ['📢', 'Buat Pengaduan', 'Sampaikan keluhan mengenai permasalahan di lingkungan sekitar.'],
-            ['🔎', 'Lacak Pengaduan', 'Pantau perkembangan laporan yang sudah kamu kirim.'],
-            ['📍', 'Peta Pengaduan', 'Lihat lokasi laporan masyarakat di wilayah desa.']
-          ].map(([icon, judul, deskripsi], i) => (
-            <div key={judul} className="reveal" style={{ '--d': `${i * 120}ms` }}>
-              <div className="service-card bg-white p-8 h-full">
-                <div className="service-icon mb-6">{icon}</div>
-                <h3 className="font-bold text-xl mb-3">{judul}</h3>
-                <p className="text-slate-500 text-sm leading-relaxed">{deskripsi}</p>
-                <span className="service-link">Selengkapnya →</span>
+      <main>
+        <section id="beranda" className="laporcak-hero">
+          <div className="laporcak-hero-grid" aria-hidden="true" />
+          <div className="laporcak-hero-inner">
+            <div className="laporcak-hero-copy">
+              <div className="laporcak-eyebrow"><span /> PLATFORM LAPORAN INFRASTRUKTUR KOTA SURABAYA</div>
+              <h1>Surabaya lebih baik, <em>dimulai dari laporanmu.</em></h1>
+              <p>Jalan berlubang, saluran tersumbat, lampu jalan mati, hingga trotoar rusak—laporkan titik masalah di 31 kecamatan dan pantau tindak lanjutnya secara transparan.</p>
+              <div className="laporcak-hero-actions">
+                <button className="laporcak-cta" onClick={() => setHalaman('login')}>Laporkan Kerusakan <span>→</span></button>
+                <a className="laporcak-outline" href="#peta">Jelajahi Peta Surabaya</a>
               </div>
+              <div className="laporcak-hero-proof"><span className="laporcak-live-pulse" /> Peta dan laporan diperbarui secara berkala</div>
             </div>
-          ))}
-        </div>
-      </section>
 
-      {/* PETA PERUMAHAN */}
-      <section id="peta" ref={mapSectionRef} className="map-section px-6 py-24">
-        <div className="max-w-7xl mx-auto">
-          <div className="text-center mb-12 reveal">
-            <p className="section-kicker text-teal-700 font-bold text-sm">PETA PENGADUAN WARGA · LIVE</p>
-            <h2 className="section-title text-3xl md:text-4xl font-extrabold mt-3">
-              Lokasi Pengaduan Royal Ketintang Regency
-            </h2>
-            <p className="text-slate-500 mt-4">
-              {mapReports.length} pengaduan publik · {
-                mapLiveStatus === 'live'
-                  ? 'pembaruan langsung aktif'
-                  : mapLiveStatus === 'error'
-                    ? 'pembaruan langsung terputus'
-                    : 'menghubungkan ke pembaruan langsung'
-              }
-            </p>
-          </div>
-
-          <div className="map-explorer reveal">
-            <div className="map-view">
-              <Suspense fallback={<div className="map-loading">Memuat peta...</div>}>
-                <HousingMap
-                  location={housingLocation}
-                  bounds={housingMapBounds}
-                  reports={mapReports}
-                  focusReportId={mapFocusRequest.reportId}
-                  focusRequestVersion={mapFocusRequest.version}
-                />
-              </Suspense>
+            <div className="laporcak-hero-panel">
+              <div className="laporcak-panel-top"><span>MONITORING KOTA</span><span className="laporcak-live-label">● LIVE DATA</span></div>
+              <div className="laporcak-city-outline" aria-hidden="true">
+                <div className="laporcak-city-grid" />
+                <div className="laporcak-map-pins"><i /><i /><i /><i /><i /></div>
+                <div className="laporcak-city-caption">SURABAYA<br/><b>31 KECAMATAN</b></div>
+              </div>
+              <div className="laporcak-panel-stats">
+                <div><strong>{reportSummary?.total_count ?? '—'}</strong><span>Total laporan</span></div>
+                <div><strong>{reportSummary?.processing_count ?? '—'}</strong><span>Sedang ditangani</span></div>
+                <div><strong>{reportSummary?.completed_count ?? '—'}</strong><span>Terselesaikan</span></div>
+              </div>
+              <div className="laporcak-panel-foot">Pembaruan: {summaryLiveStatus === 'live' ? 'Realtime aktif' : summaryLiveStatus === 'error' ? 'Koneksi terputus' : 'Menghubungkan…'}</div>
             </div>
           </div>
+          <div className="laporcak-hero-bottom"><span>31 KECAMATAN</span><span>1 KOTA</span><span>1 TUJUAN: INFRASTRUKTUR LEBIH BAIK</span></div>
+        </section>
 
-          <section className="mt-8 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7" aria-live="polite">
-            <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <section id="layanan" className="laporcak-services section-wrap">
+          <div className="laporcak-section-heading">
+            <span className="laporcak-kicker">APA YANG BISA DILAPORKAN?</span>
+            <h2>Masalah infrastruktur, <em>satu pintu.</em></h2>
+            <p>Pilih kategori yang paling sesuai dengan kondisi di lapangan.</p>
+          </div>
+          <div className="laporcak-service-grid">
+            {[
+              ['01', 'Jalan rusak & berlubang', 'Kerusakan aspal, jalan ambles, atau permukaan jalan membahayakan.', '↗'],
+              ['02', 'Drainase & banjir', 'Saluran tersumbat, genangan, limpasan air, atau gorong-gorong rusak.', '⌁'],
+              ['03', 'Penerangan jalan', 'Lampu PJU mati, tiang rusak, atau penerangan yang tidak memadai.', '✳'],
+              ['04', 'Trotoar & pedestrian', 'Trotoar pecah, jalur difabel terhalang, atau penutup drainase hilang.', '↔'],
+              ['05', 'Jembatan & gorong-gorong', 'Kerusakan struktur, pagar pengaman, atau akses penyeberangan.', '⌑'],
+              ['06', 'Rambu & marka jalan', 'Rambu hilang, marka pudar, atau perlengkapan keselamatan rusak.', '⊕'],
+              ['07', 'Fasilitas umum', 'Halte, bangku taman, fasilitas olahraga, dan sarana publik lainnya.', '▦'],
+              ['08', 'Taman & ruang publik', 'Area hijau, pohon pelindung, dan ruang publik yang perlu perbaikan.', '⌂']
+            ].map(([no, title, description, icon]) => (
+              <article className="laporcak-service-card" key={no}>
+                <div className="laporcak-service-card-top"><span>{no}</span><b>{icon}</b></div>
+                <h3>{title}</h3>
+                <p>{description}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section id="peta" ref={mapSectionRef} className="laporcak-map-section">
+          <div className="section-wrap">
+            <div className="laporcak-map-heading">
               <div>
-                <h3 className="text-xl font-bold text-slate-900">Daftar Pengaduan Publik</h3>
-                <p className="mt-1 text-sm text-slate-500">
-                  Hanya laporan yang pengirimnya setujui untuk ditampilkan.
-                </p>
+                <span className="laporcak-kicker">PETA KOTA · OPENSTREETMAP · 3D</span>
+                <h2>Lihat kondisi <em>Surabaya.</em></h2>
+                <p>Setiap kecamatan memiliki warna wilayah sendiri. Pilih kecamatan pada legenda untuk menyaring titik laporan.</p>
               </div>
-              <span className="rounded-full bg-teal-50 px-3 py-1.5 text-sm font-semibold text-teal-800">
-                {mapReports.length} laporan
-              </span>
+              <div className="laporcak-map-count"><strong>{selectedDistrictFilter ? mapReports.filter(report => report.district === selectedDistrictFilter).length : mapReports.length}</strong><span>{selectedDistrictFilter ? `laporan di ${selectedDistrictFilter}` : 'laporan publik'}</span></div>
             </div>
 
-            {mapReports.length === 0 ? (
-              <p className="rounded-2xl bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">
-                Belum ada pengaduan yang diizinkan tampil secara publik.
-              </p>
+            <div className="laporcak-map-card">
+              <div className="laporcak-map-toolbar">
+                <div><span className="laporcak-map-indicator" /> Peta administrasi 31 kecamatan</div>
+                <div className="laporcak-map-toolbar-right">
+                  {selectedDistrictFilter && <button type="button" onClick={() => setSelectedDistrictFilter('')}>Hapus filter: {selectedDistrictFilter} ×</button>}
+                  <span title={mapLoadError || mapRealtimeError || undefined}>{mapLiveStatus === 'live' ? '● Live' : mapLiveStatus === 'error' ? '○ Terputus' : '◌ Menghubungkan'}</span>
+                </div>
+              </div>
+              <div className="laporcak-map-stage">
+                <Suspense fallback={null}>
+                  <SurabayaMap
+                    location={SURABAYA_CENTER}
+                    bounds={SURABAYA_BOUNDS}
+                    reports={mapReports}
+                    focusReportId={mapFocusRequest.reportId}
+                    focusRequestVersion={mapFocusRequest.version}
+                    selectedDistrict={selectedDistrictFilter}
+                    onDistrictSelect={setSelectedDistrictFilter}
+                  />
+                </Suspense>
+              </div>
+              <div className="laporcak-map-footer">
+                <span>Warna bidang = kecamatan · Pin kuning = Menunggu · Biru = Diproses</span>
+              </div>
+            </div>
+
+            <div className="laporcak-public-reports-heading">
+              <div><span className="laporcak-kicker">LAPORAN TERBARU</span><h3>{selectedDistrictFilter ? `Laporan di ${selectedDistrictFilter}` : 'Aktivitas infrastruktur terkini'}</h3></div>
+              <span>{mapReports.filter(report => !selectedDistrictFilter || report.district === selectedDistrictFilter).length} laporan</span>
+            </div>
+            {mapPhotoError && <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800" role="status">{mapPhotoError}</p>}
+            {mapReports.filter(report => !selectedDistrictFilter || report.district === selectedDistrictFilter).length === 0 ? (
+              <div className="laporcak-empty-state">Belum ada laporan publik untuk kecamatan ini.</div>
             ) : (
-              <div className="grid gap-4 md:grid-cols-2">
-                {mapReports.map(report => (
-                  <article
-                    key={report.report_id}
-                    className="rounded-2xl border border-slate-200 p-5 transition hover:border-teal-200 hover:shadow-md"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="text-xs font-semibold text-teal-700">{report.code}</p>
-                        <h4 className="mt-1 font-bold text-slate-900">{report.title}</h4>
-                      </div>
-                      <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
-                        report.status === 'Diproses'
-                          ? 'bg-blue-100 text-blue-800'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}>
-                        {report.status}
-                      </span>
-                    </div>
-                    <p className="mt-3 text-sm text-slate-600">
-                      {report.category} · {report.location}
-                    </p>
-                    {report.description && (
-                      <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-slate-500">
-                        {report.description}
-                      </p>
-                    )}
-                    <div className="mt-4 flex items-center justify-between gap-3">
-                      <time className="text-xs text-slate-400" dateTime={report.created_at}>
-                        {new Date(report.created_at).toLocaleDateString('id-ID')}
-                      </time>
-                      <button
-                        type="button"
-                        onClick={() => focusPublicReport(report)}
-                        className="rounded-lg bg-teal-50 px-3 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-100"
-                      >
-                        Lihat titik di peta →
-                      </button>
+              <div className="laporcak-public-report-grid">
+                {mapReports.filter(report => !selectedDistrictFilter || report.district === selectedDistrictFilter).slice(0, 6).map(report => (
+                  <article key={report.report_id} className="laporcak-public-report">
+                    {report.photo_url && <img src={report.photo_url} alt={`Foto ${report.title}`} />}
+                    <div><span>{report.code}</span><h4>{report.title}</h4><p>{report.category} · {report.district || 'Surabaya'}</p><small>{report.location}</small>
+                      <button type="button" onClick={() => focusPublicReport(report)}>Lihat di peta →</button>
                     </div>
                   </article>
                 ))}
               </div>
             )}
-          </section>
-
-          {(mapLoadError || mapRealtimeError) && (
-            <p className="map-data-error" role="alert">{mapLoadError || mapRealtimeError}</p>
-          )}
-          <p className="map-data-note">
-            Titik merah menandai pengaduan yang pengirimnya izinkan tampil secara publik. Klik titik untuk membaca keterangan. Nomor bangunan hanya penanda ilustrasi, bukan alamat resmi.
-            {' '}<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
-              © OpenStreetMap contributors
-            </a>
-          </p>
-        </div>
-      </section>
-
-      {/* CARA KERJA */}
-      <section id="cara-kerja" className="steps-section px-6 py-28">
-        <div className="max-w-6xl mx-auto">
-          <div className="text-center mb-16 reveal">
-            <p className="section-kicker text-teal-700 font-bold text-sm">CARA KERJA</p>
-            <h2 className="section-title text-3xl md:text-4xl font-extrabold mt-3">
-              Empat langkah sederhana
-            </h2>
           </div>
+        </section>
 
-          <div className="steps-grid">
-            <div className="steps-line reveal" data-line aria-hidden="true" />
+        <section id="cara-kerja" className="laporcak-how section-wrap">
+          <div className="laporcak-section-heading"><span className="laporcak-kicker">ALUR PELAPORAN</span><h2>Dari temuan menjadi <em>tindakan.</em></h2><p>Alur sederhana untuk membantu laporan sampai kepada pihak yang menangani.</p></div>
+          <div className="laporcak-steps">
             {[
-              ['01', 'Daftar & Masuk', 'Buat akun gratis dalam hitungan detik.'],
-              ['02', 'Tulis Laporan', 'Isi judul, lokasi, dan deskripsi masalah.'],
-              ['03', 'Diproses', 'Laporan ditinjau dan ditindaklanjuti petugas.'],
-              ['04', 'Selesai', 'Pantau hingga masalah benar-benar tuntas.']
-            ].map(([no, judul, desk], i) => (
-              <div key={no} className="step reveal" style={{ '--d': `${i * 140}ms` }}>
-                <div className="step-num">{no}</div>
-                <h3 className="font-bold text-lg mt-5">{judul}</h3>
-                <p className="text-slate-500 text-sm mt-2 leading-relaxed">{desk}</p>
-              </div>
-            ))}
+              ['01', 'Temukan masalah', 'Tandai titik kerusakan dan pilih kecamatan yang sesuai.'],
+              ['02', 'Kirim laporan', 'Tambahkan kategori, deskripsi, dan foto pendukung bila ada.'],
+              ['03', 'Pantau proses', 'Lihat status Menunggu, Diproses, hingga Selesai.'],
+              ['04', 'Cek hasilnya', 'Pantau pembaruan dan bukti tindak lanjut dari petugas.']
+            ].map(([number, title, description]) => <article key={number}><b>{number}</b><h3>{title}</h3><p>{description}</p></article>)}
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* STATISTIK */}
-      <section id="statistik" className="impact-section px-6 py-28 text-center">
-        <div className="max-w-5xl mx-auto relative">
-          <div className="reveal">
-            <h2 className="text-3xl md:text-4xl font-extrabold">Transparansi Pengaduan</h2>
-            <p className="text-teal-50/70 mt-3">Bersama membangun lingkungan yang lebih baik.</p>
+        <section id="statistik" className="laporcak-impact">
+          <div className="section-wrap">
+            <div className="laporcak-impact-heading"><span className="laporcak-kicker">DATA TERBUKA</span><h2>Perkembangan laporan <em>Surabaya.</em></h2><p>Ringkasan laporan yang tercatat di LaporCak.</p></div>
+            <div className="laporcak-impact-grid">
+              {[
+                [reportSummary?.total_count, 'Laporan masuk'],
+                [reportSummary?.pending_count, 'Menunggu penanganan'],
+                [reportSummary?.processing_count, 'Sedang diproses'],
+                [reportSummary?.completed_count, 'Terselesaikan']
+              ].map(([value, label]) => <div key={label}><strong>{value === undefined ? '—' : <CountUp to={value} />}</strong><span>{label}</span></div>)}
+            </div>
+            {summaryError && <p className="mt-5 text-sm text-white/70">{summaryError}</p>}
           </div>
+        </section>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 mt-14">
-            {[
-              [reportSummary?.total_count, '', 'Laporan Masuk'],
-              [reportSummary?.completed_count, '', 'Terselesaikan'],
-              [
-                reportSummary
-                  ? reportSummary.total_count
-                    ? Math.round((reportSummary.completed_count / reportSummary.total_count) * 100)
-                    : 0
-                  : undefined,
-                '%',
-                'Tingkat Selesai'
-              ],
-              [reportSummary?.processing_count, '', 'Sedang Diproses']
-            ].map(([angka, suf, label], i) => (
-              <div key={label} className="reveal" style={{ '--d': `${i * 110}ms` }}>
-                <div className="impact-stat">
-                  <p className="impact-number">
-                    {angka === undefined
-                      ? '—'
-                      : <CountUp to={angka} suffix={suf} duration={1800} />}
-                  </p>
-                  <p className="text-sm text-teal-50/70 mt-2">{label}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-          {summaryError && <p className="text-xs text-teal-50/70 mt-8" role="status">{summaryError}</p>}
-        </div>
-      </section>
+        <section className="laporcak-final-cta section-wrap">
+          <div><span className="laporcak-kicker">KOTA KITA, TANGGUNG JAWAB KITA</span><h2>Melihat kerusakan? <em>Jangan diam.</em></h2><p>Sampaikan laporan dengan lokasi yang jelas agar masalah infrastruktur lebih mudah ditindaklanjuti.</p></div>
+          <button type="button" onClick={() => setHalaman('register')}>Mulai Buat Laporan <span>→</span></button>
+        </section>
+      </main>
 
-      {/* TENTANG */}
-      <section id="tentang" className="about-section max-w-7xl mx-auto px-6 py-28">
-        <div className="grid md:grid-cols-2 gap-14 items-center">
-          <div className="reveal" data-reveal="left">
-            <p className="section-kicker text-teal-700 font-bold text-sm">TENTANG KAMI</p>
-            <h2 className="section-title text-3xl md:text-4xl font-extrabold mt-3">
-              Layanan Digital untuk Masyarakat
-            </h2>
-            <p className="text-slate-500 mt-5 leading-relaxed">
-              LaporWarga membantu masyarakat menyampaikan pengaduan,
-              memantau tindak lanjut, dan meningkatkan transparansi pelayanan publik.
-            </p>
-          </div>
-
-          <div className="grid gap-4">
-            {[
-              ['⚡', 'Cepat & Mudah', 'Laporkan masalah hanya dalam beberapa menit.'],
-              ['🔒', 'Aman', 'Akun dan data laporan dilindungi autentikasi.'],
-              ['📊', 'Transparan', 'Status laporan dapat dipantau kapan saja.']
-            ].map(([icon, judul, desk], i) => (
-              <div
-                key={judul}
-                className="feature-row reveal flex gap-4 items-start bg-white rounded-2xl p-5"
-                data-reveal="right"
-                style={{ '--d': `${i * 120}ms` }}
-              >
-                <div className="feature-icon">{icon}</div>
-                <div>
-                  <h3 className="font-bold">{judul}</h3>
-                  <p className="text-sm text-slate-500 mt-1">{desk}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* CTA */}
-      <section className="px-6 pb-28">
-        <div className="cta-banner reveal max-w-6xl mx-auto rounded-3xl p-10 md:p-16 text-center text-white" data-reveal="zoom">
-          <h2 className="text-3xl md:text-4xl font-extrabold">Ada masalah di lingkunganmu?</h2>
-          <p className="text-teal-50/80 mt-4 max-w-lg mx-auto">
-            Mulai laporkan sekarang dan pantau penyelesaiannya langsung dari satu tempat.
-          </p>
-          <button
-            onClick={() => setHalaman('register')}
-            className="hero-cta mt-8 bg-white text-slate-900 px-8 py-3.5 rounded-xl font-bold"
-          >
-            Daftar Gratis →
-          </button>
-        </div>
-      </section>
-
-      <footer className="site-footer text-white p-10 text-center">
-        <h2 className="font-bold text-xl">LaporWarga</h2>
-        <p className="text-sm text-slate-400 mt-2">
-          © 2026 LaporWarga. Semua hak dilindungi.
-        </p>
-      </footer>
+      <footer className="laporcak-footer"><div className="section-wrap"><a className="laporcak-brand" href="#beranda"><span className="laporcak-brand-mark">LC</span><span><strong>LaporCak</strong><small>Suara Warga, Aksi Nyata</small></span></a><p>Platform pelaporan infrastruktur publik untuk Kota Surabaya.</p><small>© 2026 LaporCak · Peta © OpenStreetMap contributors</small></div></footer>
     </div>
   )
 }

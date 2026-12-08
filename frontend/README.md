@@ -1,12 +1,21 @@
-# React + Vite
+# LaporCak frontend
+
+Frontend React + Vite untuk platform pelaporan infrastruktur Kota Surabaya.
+Panduan setup Supabase, OAuth Google, dan skenario uji ada di [`../README.md`](../README.md) dan [`../PANDUAN-UJI.md`](../PANDUAN-UJI.md).
+
+## Menjalankan lokal
+
+```bash
+npm ci
+npm run dev
+```
+
+Salin `.env.example` menjadi `.env` dan isi URL serta anon key Supabase. File `.env` berisi konfigurasi lokal dan jangan di-commit. Jangan pernah memakai service-role key di frontend.
 
 ## Notifikasi WhatsApp
 
-Notifikasi dikirim melalui Meta WhatsApp Cloud API oleh Supabase Edge Function
-`notify-whatsapp`.
-
-1. Jalankan seluruh isi `supabase-schema.sql` pada SQL Editor Supabase.
-2. Pasang Supabase CLI, lalu deploy function:
+Notifikasi dikirim melalui Meta WhatsApp Cloud API oleh Supabase Edge Function `notify-whatsapp`.
+Jalankan `supabase-schema.sql`, deploy function, lalu atur secrets pada project Supabase:
 
 ```powershell
 supabase functions deploy notify-whatsapp --project-ref <PROJECT_REF>
@@ -16,20 +25,11 @@ supabase secrets set `
   WHATSAPP_RECIPIENT_PHONE=<RECIPIENT_PHONE>
 ```
 
-Gunakan nomor Meta yang sudah terverifikasi sebagai pengirim. Nomor penerima disimpan sebagai
-format internasional; setelah set, nomor tetap tidak dikirim ke browser.
+Gunakan nomor Meta yang telah diverifikasi sebagai pengirim. Secrets disimpan di Supabase, bukan di frontend.
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+## Pemeriksaan
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+```bash
+npm run lint
+npm run build
+```

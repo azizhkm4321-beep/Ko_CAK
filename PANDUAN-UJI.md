@@ -1,0 +1,63 @@
+# Panduan Uji LaporCak
+
+Panduan ini digunakan setelah source frontend dan `supabase-schema.sql` diterapkan pada proyek Supabase pengujian.
+
+## Persiapan
+
+1. Buat backup database sebelum menjalankan perubahan pada proyek yang sudah memiliki data.
+2. Pastikan akun admin sudah dibuat dan diverifikasi. Sesuaikan email provisioning admin pada `supabase-schema.sql`.
+3. Jalankan `supabase-schema.sql` melalui Supabase SQL Editor.
+4. Pastikan bucket `report-photos` tersedia sebagai bucket privat.
+5. Tambahkan alamat lokal dan produksi pada Supabase Authentication → URL Configuration → Redirect URLs.
+6. Buat `frontend/.env` dari `.env.example`, lalu isi URL dan anon key proyek.
+7. Jalankan `npm ci`, `npm run lint`, `npm run build`, dan `npm run dev` dari folder `frontend`.
+
+## Skenario warga
+
+- Daftar akun warga, keluar, lalu masuk kembali.
+- Ubah nama profil, muat ulang halaman, dan pastikan nama tersimpan.
+- Gunakan fitur lupa password, buka tautan email, lalu simpan password baru.
+- Kirim laporan dengan titik di dalam wilayah administrasi Surabaya dan pastikan laporan tersimpan dengan status `Menunggu`.
+- Coba pilih titik di luar area Surabaya pada UI; pengiriman harus ditolak. Database saat ini masih memverifikasi bounding box Surabaya, bukan poligon kecamatan yang presisi. Untuk rilis produksi, uji validasi titik terhadap poligon wilayah menggunakan PostGIS.
+- Unggah gambar JPG/PNG/WebP sampai 5 MB. Coba berkas yang terlalu besar atau tipe lain dan pastikan ditolak.
+- Kirim laporan tanpa persetujuan peta. Laporan tidak boleh muncul pada peta publik.
+- Ajukan publikasi lokasi saja. Laporan harus tetap tidak muncul sampai admin menyetujui.
+- Berikan persetujuan foto secara terpisah, minta admin meninjau ulang, dan pastikan foto hanya muncul setelah publikasi disetujui.
+- Tarik persetujuan publikasi dan pastikan titik/foto hilang dari peta publik.
+- Uji pembatasan pengiriman: maksimal lima laporan per akun dalam sepuluh menit; percobaan berikutnya harus ditolak dengan pesan batas pengiriman.
+- Pantau riwayat laporan ketika admin mengubah status dan catatan. Notifikasi dalam aplikasi harus muncul; notifikasi browser opsional memerlukan izin browser dan tab tetap terbuka di latar belakang.
+- Coba pencarian, filter status/kecamatan, pagination, dan ekspor CSV pada riwayat.
+
+## Skenario admin
+
+- Masuk dengan akun yang memiliki role `admin`.
+- Pastikan seluruh laporan dapat dimuat dan laporan warga lain tidak terlihat bagi akun warga biasa.
+- Ubah status `Menunggu` → `Diproses` → `Selesai`; pastikan warga menerima pembaruan realtime dan timeline bertambah.
+- Tambahkan catatan admin; pastikan catatan tampil di detail laporan milik warga.
+- Setujui/ tolak permintaan publikasi peta. Pastikan hanya laporan yang disetujui yang muncul di peta publik.
+- Uji pencarian, filter status, kategori, kecamatan, moderasi, tanggal, pagination, dan ekspor CSV. Klik sebuah kecamatan pada peta untuk memastikan marker tersaring.
+- Pastikan laporan `Selesai` tidak lagi muncul pada peta publik.
+
+## Catatan batas pengujian
+
+- Notifikasi browser pada versi ini adalah notifikasi halaman/browser ketika aplikasi masih terbuka di latar belakang; belum menggunakan Web Push/Service Worker untuk notifikasi saat browser benar-benar ditutup.
+- Pengujian build, koneksi Supabase, email reset password, dan transaksi database harus dijalankan di lingkungan proyek milik pemilik aplikasi. Pemeriksaan source statis saja tidak dapat membuktikan integrasi tersebut berhasil.
+- Laporan lama yang sebelumnya langsung tampil di peta akan diubah menjadi `Menunggu Review` saat SQL diperbarui; admin perlu memeriksanya lagi.
+
+## Skenario peta Surabaya
+
+- Pastikan peta dasar OpenFreeMap/OSM tampil dan attribution terlihat.
+- Pastikan bangunan 3D terlihat ketika zoom mendekat dan memiringkan kamera.
+- Pastikan seluruh 31 kecamatan memiliki warna berbeda, nama/label tampil, dan legenda tampil. Zoom mendekat untuk memeriksa bangunan 3D berada di atas bidang warna kecamatan.
+- Klik kecamatan pada peta/legenda; hanya laporan kecamatan tersebut yang terlihat. Hapus filter dan pastikan semua laporan kembali tampil. Pada dashboard admin, uji juga Reset filter setelah memilih kecamatan.
+- Pada formulir, klik titik di suatu kecamatan lalu pindahkan titik ke kecamatan lain. Pastikan titik, kecamatan, dan koordinat yang dipilih ikut diperbarui.
+- Uji tampilan peta pada desktop dan layar ponsel; pastikan legenda tidak menutupi seluruh area peta.
+
+## Verifikasi warna batas kecamatan
+
+1. Buka halaman Peta Surabaya dan tunggu sampai status menunjukkan `31 kecamatan berwarna`.
+2. Pastikan wilayah kota terbagi menjadi bidang warna yang mengikuti bentuk administratif kecamatan, dengan garis tepi putih dan label nama wilayah—bukan hanya kotak warna pada legenda.
+3. Klik salah satu bidang kecamatan. Nama kecamatan dan jumlah laporan harus muncul, dan daftar laporan terfilter.
+4. Aplikasi mencoba layanan GeoJSON `wilayah-id` lebih dahulu (`regency_code=35.78`, lalu `3578`), kemudian mencoba dua server Overpass OpenStreetMap sebagai fallback untuk relasi `boundary=administrative`, `admin_level=6`.
+5. Jika tetap muncul `Batas wilayah gagal dimuat`, buka DevTools → Network/Console. Periksa apakah request ke layanan `wilayah-id` atau Overpass diblokir oleh jaringan, CORS, rate limit, atau timeout. Jangan menganggap peta siap sebelum jumlah kecamatan menunjukkan 31.
+6. Uji pada zoom kota (sekitar 10–13) agar semua bidang terlihat; bangunan 3D muncul setelah zoom lebih dekat.

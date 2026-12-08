@@ -44,6 +44,14 @@ function createReportPopupContent(report) {
   const content = document.createElement('article')
   content.className = 'report-popup-content'
 
+  if (report.photo_url) {
+    const photo = document.createElement('img')
+    photo.className = 'report-popup-photo'
+    photo.src = report.photo_url
+    photo.alt = `Foto pengaduan ${report.title}`
+    content.appendChild(photo)
+  }
+
   const title = document.createElement('h3')
   title.textContent = report.title
   content.appendChild(title)

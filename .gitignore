@@ -4,6 +4,7 @@
 **/.env
 **/.env.*
 **/*.local
+**/.vercel/
 *.log
 .DS_Store
 supabase/.temp/

@@ -1,0 +1,40 @@
+/* Impor sekali, mis. di main.jsx: import './map-attribution.css' */
+
+/* Kontrol kanan-bawah berada di atas kotak petunjuk peta */
+.maplibregl-ctrl-bottom-right {
+  z-index: 6;
+}
+
+/* Teks atribusi: kapsul putih seperti pada peta Surabaya */
+.maplibregl-ctrl-attrib {
+  max-width: min(100%, 30rem);
+  margin: 0 0.5rem 0.5rem 0;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #17364b;
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 2px 10px rgba(15, 44, 63, 0.18);
+}
+
+.maplibregl-ctrl-attrib a {
+  color: #0f5e8c;
+}
+
+/* Layar sempit: boleh turun baris agar tidak terpotong */
+@media (max-width: 480px) {
+  .maplibregl-ctrl-attrib {
+    border-radius: 14px;
+    font-size: 11px;
+  }
+}
+
+/*
+ * Kotak petunjuk ("Seret untuk menggeser...", "Relief dan kontur 3D siap...")
+ * ditaruh di atas atribusi, bukan menutupinya.
+ * Tambahkan kelas ini pada kotak petunjuk di bagian bawah peta.
+ */
+.map-hint-bottom {
+  bottom: 2.75rem !important;
+}
