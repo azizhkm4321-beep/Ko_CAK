@@ -36,6 +36,130 @@ function CountUp({ to, duration = 1400, suffix = '' }) {
   return <span ref={ref}>{val}{suffix}</span>
 }
 
+function SupportChatbot() {
+  const [isOpen, setIsOpen] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [isSending, setIsSending] = useState(false)
+  const [chatError, setChatError] = useState('')
+  const [messages, setMessages] = useState([
+    { role: 'assistant', content: 'Halo! Ada yang bisa saya bantu? Tanyakan tentang pelaporan infrastruktur di Surabaya.' }
+  ])
+  const messagesRef = useRef(null)
+  const isSendingRef = useRef(false)
+
+  useEffect(() => {
+    if (isOpen && messagesRef.current) {
+      messagesRef.current.scrollTop = messagesRef.current.scrollHeight
+    }
+  }, [isOpen, messages])
+
+  const sendMessage = async message => {
+    const text = message.trim()
+    if (!text || isSendingRef.current) return
+
+    const userMessage = { role: 'user', content: text }
+    const conversation = [...messages.slice(1), userMessage].slice(-8)
+    if (conversation[0]?.role === 'assistant') conversation.shift()
+    isSendingRef.current = true
+    setIsSending(true)
+    setChatError('')
+    setMessages(currentMessages => [...currentMessages, userMessage])
+    setDraft('')
+
+    try {
+      const { data, error } = await supabase.functions.invoke('chatbot', {
+        body: { messages: conversation }
+      })
+      if (error) throw new Error(error.message)
+      if (typeof data?.reply !== 'string' || !data.reply.trim()) {
+        throw new Error('Respons AI tidak memuat jawaban.')
+      }
+
+      setMessages(currentMessages => [
+        ...currentMessages,
+        { role: 'assistant', content: data.reply.trim() }
+      ])
+    } catch (error) {
+      setMessages(currentMessages => currentMessages.slice(0, -1))
+      setDraft(text)
+      setChatError(error instanceof Error ? error.message : 'Terjadi kesalahan yang tidak diketahui.')
+    } finally {
+      isSendingRef.current = false
+      setIsSending(false)
+    }
+  }
+
+  return (
+    <div className="laporcak-chatbot">
+      {isOpen && (
+        <section className="laporcak-chat-panel" role="dialog" aria-labelledby="laporcak-chat-title">
+          <header className="laporcak-chat-header">
+            <div className="laporcak-chat-avatar" aria-hidden="true">LC</div>
+            <div>
+              <h2 id="laporcak-chat-title">Asisten LaporCak</h2>
+              <p>Gemini AI · bantuan LaporCak</p>
+            </div>
+            <button type="button" className="laporcak-chat-close" onClick={() => setIsOpen(false)} aria-label="Tutup chat">×</button>
+          </header>
+
+          <div className="laporcak-chat-messages" ref={messagesRef} aria-live="polite" aria-busy={isSending}>
+            {messages.map((message, index) => (
+              <p key={`${message.role}-${index}`} className={`laporcak-chat-message is-${message.role}`}>
+                {message.content}
+              </p>
+            ))}
+            {isSending && <p className="laporcak-chat-message is-assistant">Gemini sedang menyiapkan jawaban...</p>}
+            {chatError && <p className="laporcak-chat-error" role="alert">AI gagal merespons: {chatError}. Coba kirim kembali.</p>}
+            {messages.length === 1 && (
+              <div className="laporcak-chat-suggestions">
+                {['Cara membuat laporan?', 'Bagaimana cek status?', 'Foto saya aman?'].map(question => (
+                  <button type="button" key={question} disabled={isSending} onClick={() => void sendMessage(question)}>{question}</button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <p className="laporcak-chat-privacy">Pertanyaan diproses Google Gemini. Jangan kirim data pribadi.</p>
+          <form
+            className="laporcak-chat-form"
+            onSubmit={event => {
+              event.preventDefault()
+              void sendMessage(draft)
+            }}
+          >
+            <label className="sr-only" htmlFor="laporcak-chat-input">Tulis pertanyaan</label>
+            <input
+              id="laporcak-chat-input"
+              value={draft}
+              onChange={event => setDraft(event.target.value)}
+              placeholder="Tanya Gemini..."
+              maxLength={500}
+            />
+            <button type="submit" disabled={!draft.trim() || isSending}>{isSending ? '...' : 'Kirim'}</button>
+          </form>
+        </section>
+      )}
+
+      <button
+        type="button"
+        className="laporcak-chat-launcher"
+        onClick={() => setIsOpen(open => !open)}
+        aria-label={isOpen ? 'Tutup asisten LaporCak' : 'Buka asisten LaporCak'}
+        aria-expanded={isOpen}
+      >
+        {isOpen ? (
+          <span aria-hidden="true">×</span>
+        ) : (
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+            <path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 20 11.5Z" />
+            <path d="M8 11h8M8 14h5" />
+          </svg>
+        )}
+      </button>
+    </div>
+  )
+}
+
 const reportImageExtensions = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
@@ -48,7 +172,7 @@ function resumeGoogleSignIn(sessionUser, setMenu, setHalaman) {
   if (!sessionUser || sessionStorage.getItem(googleOAuthPendingKey) !== 'true') return
   sessionStorage.removeItem(googleOAuthPendingKey)
   setMenu('dashboard')
-  setHalaman('dashboard')
+  setHalaman('beranda')
 }
 
 function csvCell(value) {
@@ -844,8 +968,8 @@ function App() {
     }
   }
 
-  const masukDashboard = () => {
-    setHalaman('dashboard')
+  const masukBeranda = () => {
+    setHalaman('beranda')
     setMenu('dashboard')
   }
 
@@ -1000,7 +1124,7 @@ function App() {
                   }
 
                   if (data.session) {
-                    masukDashboard()
+                    masukBeranda()
                     alert('Pendaftaran berhasil. Anda sudah masuk.')
                   } else {
                     setHalaman('login')
@@ -1026,7 +1150,7 @@ function App() {
 
                   if (roleError) {
                     alert(`Login berhasil, tetapi gagal memeriksa akses akun: ${roleError.message}`)
-                    masukDashboard()
+                    masukBeranda()
                     return
                   }
 
@@ -1036,7 +1160,7 @@ function App() {
                   if (role === 'admin') {
                     setHalaman('admin')
                   } else {
-                    masukDashboard()
+                    masukBeranda()
                   }
                 }
               } finally {
@@ -1276,7 +1400,7 @@ function App() {
               setConfirmNewPassword('')
               setResetFeedback('Password berhasil diperbarui.')
               setMenu('dashboard')
-              setHalaman('dashboard')
+              setHalaman('beranda')
             }}
           >
             <div>
@@ -1412,13 +1536,25 @@ function App() {
               </h2>
             </div>
 
-            <div className="flex items-center gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-2 shadow-sm">
-              <div className="avatar w-10 h-10 rounded-full text-white flex items-center justify-center font-bold">
-                {nama.charAt(0).toUpperCase()}
-              </div>
-              <div>
-                <p className="font-semibold text-sm">{nama}</p>
-                <p className="text-xs text-slate-500">Warga</p>
+            <div className="flex flex-wrap items-center gap-3">
+              {menu === 'buat' && (
+                <button
+                  type="button"
+                  onClick={() => setHalaman('beranda')}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  <span aria-hidden="true">←</span>
+                  Kembali ke Beranda
+                </button>
+              )}
+              <div className="dashboard-user-card flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-2 shadow-sm">
+                <div className="avatar flex h-10 w-10 items-center justify-center rounded-full font-bold text-white">
+                  {nama.charAt(0).toUpperCase()}
+                </div>
+                <div>
+                  <p className="text-sm font-semibold">{nama}</p>
+                  <p className="text-xs text-slate-500">Warga</p>
+                </div>
               </div>
             </div>
           </div>
@@ -2002,8 +2138,38 @@ function App() {
             <a href="#statistik">Statistik</a>
           </div>
           <div className="laporcak-nav-actions">
-            <button className="laporcak-login" onClick={() => setHalaman('login')}>Masuk</button>
-            <button className="laporcak-primary" onClick={() => setHalaman('register')}>Buat Laporan <span>↗</span></button>
+            {user ? (
+              <>
+                <span className="laporcak-login-status" role="status" aria-label="Status akun: sudah login" title="Anda sudah login">
+                  <span aria-hidden="true">✓</span>
+                  <span className="laporcak-login-status-label">Sudah login</span>
+                </span>
+                <button
+                  className="laporcak-login"
+                  onClick={() => {
+                    setMenu('dashboard')
+                    setHalaman('dashboard')
+                  }}
+                >
+                  Dashboard
+                </button>
+              </>
+            ) : (
+              <button className="laporcak-login" onClick={() => setHalaman('login')}>Masuk</button>
+            )}
+            <button
+              className="laporcak-primary"
+              onClick={() => {
+                if (user) {
+                  setMenu('buat')
+                  setHalaman('dashboard')
+                } else {
+                  setHalaman('register')
+                }
+              }}
+            >
+              Buat Laporan <span>↗</span>
+            </button>
           </div>
         </div>
       </nav>
@@ -2018,7 +2184,19 @@ function App() {
               <h1>Surabaya lebih baik, <em>dimulai dari laporanmu.</em></h1>
               <p>Jalan berlubang, saluran tersumbat, lampu jalan mati, hingga trotoar rusak—laporkan titik masalah di 31 kecamatan dan pantau tindak lanjutnya secara transparan.</p>
               <div className="laporcak-hero-actions">
-                <button className="laporcak-cta" onClick={() => setHalaman('login')}>Laporkan Kerusakan <span>→</span></button>
+                <button
+                  className="laporcak-cta"
+                  onClick={() => {
+                    if (user) {
+                      setMenu('buat')
+                      setHalaman('dashboard')
+                    } else {
+                      setHalaman('login')
+                    }
+                  }}
+                >
+                  Laporkan Kerusakan <span>→</span>
+                </button>
                 <a className="laporcak-outline" href="#peta">Jelajahi Peta Surabaya</a>
               </div>
               <div className="laporcak-hero-proof"><span className="laporcak-live-pulse" /> Peta dan laporan diperbarui secara berkala</div>
@@ -2156,7 +2334,19 @@ function App() {
 
         <section className="laporcak-final-cta section-wrap reveal" data-reveal="zoom">
           <div><span className="laporcak-kicker">KOTA KITA, TANGGUNG JAWAB KITA</span><h2>Melihat kerusakan? <em>Jangan diam.</em></h2><p>Sampaikan laporan dengan lokasi yang jelas agar masalah infrastruktur lebih mudah ditindaklanjuti.</p></div>
-          <button type="button" onClick={() => setHalaman('register')}>Mulai Buat Laporan <span>→</span></button>
+          <button
+            type="button"
+            onClick={() => {
+              if (user) {
+                setMenu('buat')
+                setHalaman('dashboard')
+              } else {
+                setHalaman('register')
+              }
+            }}
+          >
+            Mulai Buat Laporan <span>→</span>
+          </button>
         </section>
       </main>
 
@@ -2177,6 +2367,7 @@ function App() {
           <small className="laporcak-footer-copyright">© 2026 LaporCak · Peta © OpenStreetMap contributors</small>
         </div>
       </footer>
+      {user && <SupportChatbot />}
     </div>
   )
 }

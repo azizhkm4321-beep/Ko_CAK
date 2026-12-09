@@ -27,6 +27,10 @@ supabase secrets set `
 
 Gunakan nomor Meta yang telah diverifikasi sebagai pengirim. Secrets disimpan di Supabase, bukan di frontend.
 
+## Chatbot AI Gemini
+
+Chatbot hanya tersedia untuk pengguna yang login. Gemini API key disimpan sebagai environment secret server-side, bukan pada frontend. Ikuti bagian **Asisten AI Gemini** di [`../README.md`](../README.md) untuk menyiapkan file `.env` lokal, menjalankan `supabase-chatbot-rate-limit.sql`, dan deploy function dengan verifikasi JWT aktif.
+
 ## Pemeriksaan
 
 ```bash

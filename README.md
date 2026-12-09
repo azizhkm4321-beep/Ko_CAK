@@ -30,6 +30,23 @@ Pada **Supabase Dashboard → Authentication → URL Configuration**, tambahkan 
 - **Riwayat audit:** perubahan status, catatan admin, dan moderasi publikasi disimpan di `report_history`.
 - **Fungsi RPC aman:** `update_report_public_consent` hanya mengubah persetujuan milik pemilik laporan; `admin_review_public_map` hanya dapat digunakan akun dengan role admin.
 
+### Asisten AI Gemini
+
+Asisten hanya ditampilkan kepada pengguna yang sudah login. Supabase Edge Function juga memverifikasi sesi pengguna, jadi menyembunyikan widget di frontend saja tidak memberikan akses. Kunci Gemini disimpan sebagai environment secret di server Supabase dan tidak pernah dikirim ke browser. Isi percakapan tidak disimpan di database aplikasi, tetapi pertanyaan dikirim ke Google Gemini dan tunduk pada kebijakan penyedia. Pembatasan server membatasi 8 permintaan per menit per alamat IP (disimpan sebagai hash) dan 30 permintaan per menit secara keseluruhan.
+
+1. Jalankan `supabase-chatbot-rate-limit.sql` satu kali pada SQL Editor Supabase.
+2. Salin `supabase/functions/.env.example` menjadi `supabase/functions/.env`. Buat Gemini API key melalui Google AI Studio, lalu isi `GEMINI_API_KEY` pada file `.env` tersebut. Tambahkan origin aplikasi produksi ke `CHATBOT_ALLOWED_ORIGINS` (tanpa garis miring di akhir). File `.env` diabaikan Git; jangan masukkan key ke frontend atau repository.
+3. Untuk menjalankan function secara lokal, gunakan `supabase functions serve chatbot --env-file supabase/functions/.env`.
+4. Untuk mengatur environment produksi dan deploy, jalankan:
+
+   ```powershell
+   supabase secrets set --env-file supabase/functions/.env --project-ref <PROJECT_REF>
+   supabase functions deploy chatbot --project-ref <PROJECT_REF>
+   ```
+
+   Deploy tanpa `--no-verify-jwt` agar gateway Supabase mewajibkan JWT. Function juga memvalidasi sesi terhadap Supabase Auth.
+5. Atur batas penggunaan dan pemantauan biaya pada Google AI Studio/Google Cloud. Rate limit bukan pengganti kuota provider.
+
 ### Catatan migrasi
 
 Saat memperbarui database yang sudah pernah digunakan, jalankan ulang file SQL secara utuh. Laporan lama yang sebelumnya meminta tampil di peta akan diubah menjadi `Menunggu Review`, sehingga admin perlu menyetujuinya kembali. Ini disengaja agar data lama tidak otomatis dipublikasikan tanpa pemeriksaan.
@@ -47,6 +64,7 @@ Untuk fitur reset password, tambahkan alamat lokal dan domain produksi pada **Su
 - Timeline status, catatan admin, dan status moderasi publikasi.
 - Notifikasi dalam aplikasi dan notifikasi browser opsional ketika halaman tetap terbuka di latar belakang.
 - Pengaturan nama profil dan persetujuan publikasi lokasi/foto.
+- Asisten chat AI Gemini untuk panduan pelaporan dan pertanyaan umum.
 
 ### Admin
 
