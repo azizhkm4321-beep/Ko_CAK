@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './lib/supabase'
 import { SURABAYA_BOUNDS, SURABAYA_CENTER, SURABAYA_DISTRICTS } from './surabayaConfig.js'
+import ArrowIcon from './ArrowIcon.jsx'
 
 const SurabayaMap = lazy(() => import('./SurabayaMap.jsx'))
 
@@ -25,7 +26,7 @@ function exportReportsCsv(reports) {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = `laporcak-${new Date().toISOString().slice(0, 10)}.csv`
+  anchor.download = `kocak-${new Date().toISOString().slice(0, 10)}.csv`
   document.body.appendChild(anchor)
   anchor.click()
   anchor.remove()
@@ -308,7 +309,7 @@ function AdminDashboard({ adminEmail, onSignOut }) {
       <header className="bg-slate-950 text-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-5 px-6 py-7">
           <div>
-            <div className="admin-brand-lockup"><span className="admin-brand-mark">LC</span><span><strong>LaporCak</strong><small>Portal Infrastruktur Surabaya</small></span></div>
+            <div className="admin-brand-lockup"><img className="admin-brand-mark" src="/kocak-logo.png" alt="" /><span><strong>KoCAK</strong><small>Portal Infrastruktur Surabaya</small></span></div>
             <p className="admin-eyebrow">PANEL ADMINISTRATOR</p>
             <h1 className="mt-2 text-3xl font-extrabold">Dashboard Admin</h1>
             <p className="mt-2 text-sm text-slate-300">{adminEmail}</p>
@@ -579,7 +580,7 @@ function AdminDashboard({ adminEmail, onSignOut }) {
                           disabled={report.latitude === null || report.longitude === null}
                           className="mt-2 block text-xs font-semibold text-teal-700 hover:text-teal-900 disabled:text-slate-400"
                         >
-                          {report.latitude === null || report.longitude === null ? 'Lokasi belum tersedia' : 'Lihat titik di peta →'}
+                          {report.latitude === null || report.longitude === null ? 'Lokasi belum tersedia' : <>Lihat titik di peta <ArrowIcon small /></>}
                         </button>
                         {report.description && (
                           <p className="mt-1 line-clamp-2 text-sm text-slate-500">{report.description}</p>

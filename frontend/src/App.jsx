@@ -1,9 +1,30 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { setAuthSessionPersistence, supabase } from './lib/supabase'
 import { INFRASTRUCTURE_CATEGORIES as kategoriList, SURABAYA_BOUNDS, SURABAYA_CENTER, SURABAYA_DISTRICTS } from './surabayaConfig.js'
+import ArrowIcon from './ArrowIcon.jsx'
 
 const AdminDashboard = lazy(() => import('./AdminDashboard.jsx'))
 const SurabayaMap = lazy(() => import('./SurabayaMap.jsx'))
+const SurabayaMapPreview = lazy(() => import('./SurabayaMap.jsx').then(module => ({ default: module.SurabayaMapPreview })))
+
+function ResidentIcon({ name }) {
+  const paths = {
+    dashboard: <><path d="m3 10 9-7 9 7" /><path d="M5 9v12h14V9M9 21v-7h6v7" /></>,
+    create: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h8" /><path d="M14 2v6h6" /><path d="M8 13h7M8 17h5" /><path d="m17 17 4 4-5 1 1-5z" /></>,
+    history: <><path d="M4 5h16M4 10h16M4 15h9M4 20h8" /><circle cx="18" cy="18" r="3" /><path d="M18 16.5V18l1 1" /></>,
+    profile: <><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>,
+    reports: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M8 13h8M8 17h5" /></>,
+    waiting: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+    processing: <><path d="M14.7 6.3a5 5 0 0 0-6.4 6.4L3 18l3 3 5.3-5.3a5 5 0 0 0 6.4-6.4L15 12l-3-3z" /><path d="m14 10 2 2" /></>,
+    done: <><circle cx="12" cy="12" r="9" /><path d="m8 12 2.5 2.5L16 9" /></>
+  }
+
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {paths[name] ?? paths.reports}
+    </svg>
+  )
+}
 
 // Angka yang menghitung naik saat masuk layar
 function CountUp({ to, duration = 1400, suffix = '' }) {
@@ -94,10 +115,10 @@ function SupportChatbot() {
       {isOpen && (
         <section className="laporcak-chat-panel" role="dialog" aria-labelledby="laporcak-chat-title">
           <header className="laporcak-chat-header">
-            <div className="laporcak-chat-avatar" aria-hidden="true">LC</div>
+            <img className="laporcak-chat-avatar" src="/kocak-logo.png" alt="" />
             <div>
-              <h2 id="laporcak-chat-title">Asisten LaporCak</h2>
-              <p>Gemini AI · bantuan LaporCak</p>
+              <h2 id="laporcak-chat-title">Asisten KoCAK</h2>
+              <p>Panduan cepat + Gemini AI · KoCAK</p>
             </div>
             <button type="button" className="laporcak-chat-close" onClick={() => setIsOpen(false)} aria-label="Tutup chat">×</button>
           </header>
@@ -108,7 +129,7 @@ function SupportChatbot() {
                 {message.content}
               </p>
             ))}
-            {isSending && <p className="laporcak-chat-message is-assistant">Gemini sedang menyiapkan jawaban...</p>}
+            {isSending && <p className="laporcak-chat-message is-assistant">Asisten KoCAK sedang menyiapkan jawaban...</p>}
             {chatError && <p className="laporcak-chat-error" role="alert">AI gagal merespons: {chatError}. Coba kirim kembali.</p>}
             {messages.length === 1 && (
               <div className="laporcak-chat-suggestions">
@@ -119,7 +140,7 @@ function SupportChatbot() {
             )}
           </div>
 
-          <p className="laporcak-chat-privacy">Pertanyaan diproses Google Gemini. Jangan kirim data pribadi.</p>
+          <p className="laporcak-chat-privacy">FAQ dijawab otomatis; pertanyaan lain dikirim ke Google Gemini. Jangan kirim data pribadi.</p>
           <form
             className="laporcak-chat-form"
             onSubmit={event => {
@@ -132,7 +153,7 @@ function SupportChatbot() {
               id="laporcak-chat-input"
               value={draft}
               onChange={event => setDraft(event.target.value)}
-              placeholder="Tanya Gemini..."
+              placeholder="Tanya Asisten KoCAK..."
               maxLength={500}
             />
             <button type="submit" disabled={!draft.trim() || isSending}>{isSending ? '...' : 'Kirim'}</button>
@@ -144,7 +165,7 @@ function SupportChatbot() {
         type="button"
         className="laporcak-chat-launcher"
         onClick={() => setIsOpen(open => !open)}
-        aria-label={isOpen ? 'Tutup asisten LaporCak' : 'Buka asisten LaporCak'}
+        aria-label={isOpen ? 'Tutup asisten KoCAK' : 'Buka asisten KoCAK'}
         aria-expanded={isOpen}
       >
         {isOpen ? (
@@ -192,7 +213,7 @@ function exportMyReportsCsv(reports) {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = `laporcak-riwayat-${new Date().toISOString().slice(0, 10)}.csv`
+  anchor.download = `kocak-riwayat-${new Date().toISOString().slice(0, 10)}.csv`
   document.body.appendChild(anchor)
   anchor.click()
   anchor.remove()
@@ -250,7 +271,7 @@ const urlGoogleMaps = ({ latitude, longitude }) =>
 function App() {
   const [halaman, setHalaman] = useState('beranda')
   const [menu, setMenu] = useState('dashboard')
-  const [nama, setNama] = useState('Warga LaporCak')
+  const [nama, setNama] = useState('Warga KoCAK')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -285,13 +306,18 @@ function App() {
   const [summaryError, setSummaryError] = useState('')
   const [mapReports, setMapReports] = useState([])
   const [selectedDistrictFilter, setSelectedDistrictFilter] = useState('')
+  const [heroDistrictSelected, setHeroDistrictSelected] = useState('')
   const [mapLiveStatus, setMapLiveStatus] = useState('connecting')
   const [mapLoadError, setMapLoadError] = useState('')
   const [mapPhotoError, setMapPhotoError] = useState('')
   const [mapRealtimeError, setMapRealtimeError] = useState('')
   const [mapFocusRequest, setMapFocusRequest] = useState({ reportId: null, version: 0 })
   const mapSectionRef = useRef(null)
+  const currentLocationRequestSequence = useRef(0)
   const [selectedLocation, setSelectedLocation] = useState(null)
+  const [currentLocationRequest, setCurrentLocationRequest] = useState(null)
+  const [currentLocationLoading, setCurrentLocationLoading] = useState(false)
+  const [currentLocationMessage, setCurrentLocationMessage] = useState('')
   const [locationPickerFeedback, setLocationPickerFeedback] = useState('')
   const [scrolled, setScrolled] = useState(false)
 
@@ -377,7 +403,7 @@ function App() {
       if (!sessionUser) {
         setUserRole(null)
         setUserRoleError('')
-        setNama('Warga LaporCak')
+        setNama('Warga KoCAK')
         setProfileName('')
         setLaporan([])
         setDetail(null)
@@ -474,7 +500,7 @@ function App() {
             setStatusNotification(message)
             if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
               try {
-                new Notification('Pembaruan LaporCak', { body: message })
+                new Notification('Pembaruan KoCAK', { body: message })
               } catch (notificationError) {
                 console.warn('Notifikasi browser tidak dapat ditampilkan:', notificationError)
               }
@@ -756,6 +782,9 @@ function App() {
     const { name, type, value, checked } = e.target
     const nextValue = type === 'checkbox' ? checked : value
     if (name === 'kecamatan') {
+      currentLocationRequestSequence.current += 1
+      setCurrentLocationRequest(null)
+      setCurrentLocationLoading(false)
       pilihKecamatan(nextValue)
       return
     }
@@ -768,12 +797,52 @@ function App() {
   }
 
   const pilihTitikLokasi = coordinates => {
+    currentLocationRequestSequence.current += 1
+    setCurrentLocationRequest(null)
+    setCurrentLocationLoading(false)
+    setCurrentLocationMessage('')
     setSelectedLocation(coordinates)
     if (coordinates?.district) {
       setForm(current => ({ ...current, kecamatan: coordinates.district }))
     }
     setLocationPickerFeedback(
       coordinates ? `Titik dipilih di Kecamatan ${coordinates.district}.` : 'Pilih titik di dalam wilayah administrasi Kota Surabaya.'
+    )
+  }
+
+  const ambilLokasiSaatIni = () => {
+    const requestSequence = ++currentLocationRequestSequence.current
+    setCurrentLocationMessage('')
+    setCurrentLocationRequest(null)
+    if (!navigator.geolocation) {
+      setCurrentLocationMessage('Browser ini tidak mendukung akses lokasi perangkat.')
+      return
+    }
+
+    setCurrentLocationLoading(true)
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        if (requestSequence !== currentLocationRequestSequence.current) return
+        setCurrentLocationLoading(false)
+        if (!Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude)) {
+          setCurrentLocationMessage('Koordinat lokasi perangkat tidak valid. Coba lagi.')
+          return
+        }
+        setCurrentLocationRequest({ latitude: coords.latitude, longitude: coords.longitude })
+      },
+      error => {
+        if (requestSequence !== currentLocationRequestSequence.current) return
+        setCurrentLocationLoading(false)
+        const message = error.code === 1
+          ? 'Izin lokasi ditolak. Aktifkan izin lokasi untuk menggunakan fitur ini.'
+          : error.code === 2
+            ? 'Lokasi perangkat tidak tersedia. Periksa pengaturan GPS Anda.'
+            : error.code === 3
+              ? 'Waktu pengambilan lokasi habis. Silakan coba lagi.'
+              : 'Lokasi perangkat tidak dapat diambil. Silakan coba lagi.'
+        setCurrentLocationMessage(message)
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     )
   }
 
@@ -1081,41 +1150,11 @@ function App() {
         <div className="auth-card auth-card--login w-full max-w-md rounded-3xl">
           <section className="auth-visual">
             <div className="auth-visual-top">
-              <div className="auth-visual-brand"><span>LC</span><strong>LaporCak</strong></div>
+              <div className="auth-visual-brand"><img src="/kocak-logo.png" alt="" /><strong>KoCAK</strong></div>
               <button type="button" onClick={() => setHalaman('beranda')} className="auth-visual-back">
-                ← Beranda
+                <ArrowIcon direction="left" small /> Beranda
               </button>
             </div>
-            <svg className="auth-city-art" viewBox="0 0 760 300" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-              <defs>
-                <linearGradient id="auth-sky" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0" stopColor="#0b485b" />
-                  <stop offset="1" stopColor="#1c8b80" />
-                </linearGradient>
-                <linearGradient id="auth-water" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0" stopColor="#60cdb0" />
-                  <stop offset="1" stopColor="#197b79" />
-                </linearGradient>
-              </defs>
-              <rect width="760" height="300" fill="url(#auth-sky)" />
-              <circle className="auth-sun" cx="595" cy="93" r="39" fill="#f3c677" opacity=".92" />
-              <g className="auth-stars" fill="#c7f1df" opacity=".8">
-                <circle cx="82" cy="94" r="2" /><circle cx="163" cy="69" r="2" />
-                <circle cx="490" cy="62" r="2" /><circle cx="695" cy="142" r="2" />
-              </g>
-              <path d="M0 188 78 151l48 16 70-56 57 43 69-30 65 51 77-46 67 31 66-62 73 45 64-18v175H0Z" fill="#2b887e" />
-              <g fill="#155c69">
-                <path d="M116 174v-61h24V88h18v25h25v61h-8v-39h-11v39h-10v-26h-14v26h-11v-34h-12v34Z" />
-                <path d="M292 179v-83h24V77h20v19h23v83h-12v-44h-15v44h-11v-31h-15v31Z" />
-                <path d="M518 174v-58h17V97h19v19h18v58h-10v-30h-12v30h-12v-23h-12v23Z" />
-                <path d="M645 177v-75h20V82h18v20h20v75h-12v-39h-14v39h-12v-27h-12v27Z" />
-              </g>
-              <path d="M0 213c95-23 157-20 240 3 82 22 139 20 221-2s180-28 299-4v90H0Z" fill="url(#auth-water)" />
-              <path d="M0 237c122-20 203-3 297 12 118 18 204-16 302-21 59-3 110 4 161 17v55H0Z" fill="#116e75" opacity=".8" />
-              <path d="M0 218c116-24 190-7 290 8s197-15 283-19 139 5 187 15" fill="none" stroke="#a2e3c9" strokeWidth="2" opacity=".55" />
-              <path d="M80 203h600" stroke="#f3c677" strokeWidth="3" opacity=".72" />
-              <path d="M115 203v21m65-21v25m65-25v29m65-29v28m65-28v25m65-25v23m65-23v20m65-20v17m65-17v13" stroke="#f3c677" strokeWidth="2" opacity=".62" />
-            </svg>
             <div className="auth-visual-copy">
               <span className="auth-visual-kicker">WARGA PEDULI · KOTA LEBIH BAIK</span>
               <h1>{isLogin ? 'Selamat datang kembali' : 'Mulai perubahan dari sini'}</h1>
@@ -1126,8 +1165,8 @@ function App() {
           <div className="auth-form-content">
             <div className="auth-form-heading">
               <span>{isLogin ? 'AKUN WARGA' : 'DAFTAR AKUN WARGA'}</span>
-              <h2>{isLogin ? 'Masuk ke LaporCak' : 'Buat Akun Baru'}</h2>
-              <p>{isLogin ? 'Gunakan email dan password akun Anda.' : 'Daftar untuk menggunakan layanan LaporCak.'}</p>
+              <h2>{isLogin ? 'Masuk ke KoCAK' : 'Buat Akun Baru'}</h2>
+              <p>{isLogin ? 'Gunakan email dan password akun Anda.' : 'Daftar untuk menggunakan layanan KoCAK.'}</p>
             </div>
 
           <form
@@ -1409,9 +1448,9 @@ function App() {
       <div className="auth-page min-h-screen flex items-center justify-center p-5">
         <div className="auth-card bg-white/90 w-full max-w-md rounded-3xl p-8">
           <div className="text-center mb-8">
-            <div className="brand-mark mx-auto text-white w-14 h-14 rounded-2xl flex items-center justify-center text-xl font-extrabold">LC</div>
+            <img className="brand-mark mx-auto w-14 h-14 object-contain" src="/kocak-logo.png" alt="" />
             <h1 className="mt-4 text-2xl font-bold">Buat Password Baru</h1>
-            <p className="mt-2 text-sm text-slate-500">Masukkan password baru untuk akun LaporCak.</p>
+            <p className="mt-2 text-sm text-slate-500">Masukkan password baru untuk akun KoCAK.</p>
           </div>
           <form
             className="space-y-5"
@@ -1509,11 +1548,9 @@ function App() {
         {/* SIDEBAR */}
         <aside className="dashboard-sidebar w-full md:w-64 bg-white/90 border-r border-slate-200 p-5 md:min-h-screen md:sticky md:top-0 md:h-screen">
           <div className="flex items-center gap-3 mb-10">
-            <div className="brand-mark text-white w-11 h-11 rounded-xl flex items-center justify-center font-bold text-xl">
-              LC
-            </div>
+            <img className="brand-mark w-11 h-11 object-contain" src="/kocak-logo.png" alt="" />
             <div>
-              <h1 className="font-bold text-xl text-slate-900">LaporCak</h1>
+              <h1 className="font-bold text-xl text-slate-900">KoCAK</h1>
               <p className="text-xs text-slate-500">Infrastruktur Surabaya</p>
             </div>
           </div>
@@ -1522,10 +1559,10 @@ function App() {
 
           <div className="space-y-2">
             {[
-              ['dashboard', '🏠', 'Dashboard'],
-              ['buat', '📝', 'Buat Laporan'],
-              ['riwayat', '📋', 'Riwayat Laporan'],
-              ['profil', '👤', 'Profil Saya']
+              ['dashboard', 'dashboard', 'Dashboard'],
+              ['buat', 'create', 'Buat Laporan'],
+              ['riwayat', 'history', 'Riwayat Laporan'],
+              ['profil', 'profile', 'Profil Saya']
             ].map(([id, icon, label]) => (
               <button
                 key={id}
@@ -1537,11 +1574,12 @@ function App() {
                     setProfileFeedback('')
                   }
                 }}
+                aria-current={menu === id ? 'page' : undefined}
                 className={`menu-item w-full text-left px-4 py-3 rounded-xl font-medium flex gap-3 ${
                   menu === id ? 'menu-active text-white' : 'text-slate-600 hover:bg-teal-50'
                 }`}
               >
-                <span>{icon}</span>
+                <span className="dashboard-menu-icon"><ResidentIcon name={icon} /></span>
                 {label}
               </button>
             ))}
@@ -1555,7 +1593,7 @@ function App() {
               }}
               className="w-full text-left px-4 py-3 text-red-600 hover:bg-red-50 rounded-xl"
             >
-              ↪ Keluar
+              <ArrowIcon small /> Keluar
             </button>
           </div>
         </aside>
@@ -1563,10 +1601,10 @@ function App() {
         {/* KONTEN */}
         <main key={menu} className="dashboard-main flex-1 p-5 md:p-10 overflow-hidden">
           {/* HEADER */}
-          <div className="flex flex-wrap justify-between items-center gap-4 mb-8">
+          <div className="dashboard-page-header flex flex-wrap justify-between items-center gap-4 mb-8">
             <div>
-              <p className="text-sm text-slate-500">Portal Infrastruktur Kota Surabaya</p>
-              <h2 className="text-2xl md:text-3xl font-bold mt-1 tracking-tight">
+              <p className="dashboard-page-eyebrow text-sm text-slate-500">Portal Infrastruktur Kota Surabaya</p>
+              <h2 className="dashboard-page-title text-2xl md:text-3xl font-bold mt-1 tracking-tight">
                 {menu === 'dashboard' && 'Dashboard'}
                 {menu === 'buat' && 'Buat Laporan'}
                 {menu === 'riwayat' && 'Riwayat Laporan'}
@@ -1581,7 +1619,7 @@ function App() {
                   onClick={() => setHalaman('beranda')}
                   className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
                 >
-                  <span aria-hidden="true">←</span>
+                  <ArrowIcon direction="left" small />
                   Kembali ke Beranda
                 </button>
               )}
@@ -1608,33 +1646,34 @@ function App() {
           {menu === 'dashboard' && (
             <>
               <div className="dashboard-hero reveal rounded-3xl p-8 md:p-10 text-white mb-8">
-                <h3 className="text-2xl md:text-3xl font-bold tracking-tight">Halo, {nama}! 👋</h3>
+                <h3 className="text-2xl md:text-3xl font-bold tracking-tight">Halo, {nama}!</h3>
                 <p className="text-teal-50/80 mt-2 max-w-md">
                   Sampaikan laporan dan ikut membangun lingkungan yang lebih baik.
                 </p>
                 <button
                   onClick={() => setMenu('buat')}
-                  className="btn-light mt-6 bg-white text-slate-900 px-5 py-3 rounded-xl font-bold"
+                  className="btn-light dashboard-create-button mt-6 bg-white text-slate-900 px-5 py-3 rounded-xl font-bold"
                 >
-                  + Buat Laporan
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                  Buat Laporan
                 </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mb-8">
                 {[
-                  ['Total Laporan', total, '📋', 'bg-sky-50'],
-                  ['Menunggu', menunggu, '⏳', 'bg-amber-50'],
-                  ['Diproses', diproses, '🔧', 'bg-indigo-50'],
-                  ['Selesai', selesai, '✅', 'bg-emerald-50']
-                ].map(([label, angka, icon, warna], i) => (
+                  ['Total Laporan', total, 'reports'],
+                  ['Menunggu', menunggu, 'waiting'],
+                  ['Diproses', diproses, 'processing'],
+                  ['Selesai', selesai, 'done']
+                ].map(([label, angka, icon], i) => (
                   <div
                     key={label}
                     className="reveal"
                     style={{ '--d': `${i * 100}ms` }}
                   >
                     <div className="dashboard-stat-card bg-white rounded-2xl p-6">
-                      <div className={`w-12 h-12 ${warna} rounded-xl flex items-center justify-center text-2xl`}>
-                        {icon}
+                      <div className={`dashboard-stat-icon is-${icon}`}>
+                        <ResidentIcon name={icon} />
                       </div>
                       <p className="text-slate-500 text-sm mt-4">{label}</p>
                       <h3 className="text-3xl font-bold mt-1">
@@ -1652,7 +1691,7 @@ function App() {
                     onClick={() => setMenu('riwayat')}
                     className="text-teal-700 text-sm font-semibold"
                   >
-                    Lihat Semua →
+                    Lihat Semua <ArrowIcon small />
                   </button>
                 </div>
 
@@ -1681,7 +1720,7 @@ function App() {
 
           {/* FORM PENGADUAN */}
           {menu === 'buat' && (
-            <div className="dashboard-panel reveal bg-white rounded-2xl p-6 md:p-8 max-w-3xl">
+            <div className="dashboard-panel dashboard-form-panel reveal bg-white rounded-2xl p-6 md:p-8 max-w-3xl">
               <div className="mb-7">
                 <h3 className="text-xl font-bold">Formulir Laporan Infrastruktur</h3>
                 <p className="text-sm text-slate-500 mt-2">
@@ -1744,15 +1783,43 @@ function App() {
                         bounds={SURABAYA_BOUNDS}
                         picker
                         selectedLocation={selectedLocation}
+                        currentLocationRequest={currentLocationRequest}
                         selectedDistrict={form.kecamatan}
                         onDistrictSelect={pilihKecamatan}
                         onLocationSelect={pilihTitikLokasi}
+                        onCurrentLocationError={message => {
+                          currentLocationRequestSequence.current += 1
+                          setCurrentLocationLoading(false)
+                          setCurrentLocationRequest(null)
+                          setCurrentLocationMessage(message)
+                        }}
                       />
                     </Suspense>
                   </div>
                   <p className="mt-2 text-xs text-slate-500">
                     Pilih kecamatan dari kontrol di peta; klik peta untuk menentukan titik yang tepat.
                   </p>
+                  <div className="current-location-card">
+                    <div className="current-location-copy">
+                      <strong>Lokasi terkini</strong>
+                      <p>Gunakan lokasi perangkat untuk menandai posisi Anda di peta.</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="current-location-button"
+                      onClick={ambilLokasiSaatIni}
+                      disabled={currentLocationLoading}
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z" />
+                        <circle cx="12" cy="10" r="2.5" />
+                      </svg>
+                      {currentLocationLoading ? 'Mengambil lokasi...' : 'Gunakan lokasi saya'}
+                    </button>
+                  </div>
+                  {currentLocationMessage && (
+                    <p className="current-location-message" role="alert">{currentLocationMessage}</p>
+                  )}
                   {selectedLocation ? (
                     <>
                       <p className="text-sm text-emerald-700 mt-2" role="status">
@@ -2143,16 +2210,16 @@ function App() {
     )
   }
 
-  // BERANDA LAPORCAK
+  // BERANDA KOCAK
   return (
     <div className="laporcak-site min-h-screen text-slate-800">
       {progressBar}
 
       <nav className={`laporcak-nav ${scrolled ? 'is-scrolled' : ''}`}>
         <div className="laporcak-nav-inner">
-          <a className="laporcak-brand" href="#beranda" aria-label="LaporCak beranda">
-            <span className="laporcak-brand-mark">LC</span>
-            <span><strong>LaporCak</strong><small>Suara Warga, Aksi Nyata</small></span>
+          <a className="laporcak-brand" href="#beranda" aria-label="KoCAK beranda">
+            <img className="laporcak-brand-mark" src="/kocak-logo.png" alt="" />
+            <span><strong>KoCAK</strong><small>Komplain Cak</small></span>
           </a>
           <div className="laporcak-nav-links">
             <a href="#beranda">Beranda</a>
@@ -2179,7 +2246,7 @@ function App() {
                 </button>
               </>
             ) : (
-              <button className="laporcak-login" onClick={() => setHalaman('login')}>Masuk</button>
+              <button className="laporcak-login" onClick={() => setHalaman('login')}>Login Sekarang</button>
             )}
             <button
               className="laporcak-primary"
@@ -2192,7 +2259,7 @@ function App() {
                 }
               }}
             >
-              Buat Laporan <span>↗</span>
+              Buat Laporan <ArrowIcon />
             </button>
           </div>
         </div>
@@ -2204,7 +2271,7 @@ function App() {
           <div className="laporcak-hero-ambient" aria-hidden="true"><i /><i /><i /></div>
           <div className="laporcak-hero-inner">
             <div className="laporcak-hero-copy">
-              <div className="laporcak-eyebrow"><span /> PLATFORM LAPORAN INFRASTRUKTUR KOTA SURABAYA</div>
+              <div className="laporcak-eyebrow">PLATFORM LAPORAN INFRASTRUKTUR KOTA SURABAYA</div>
               <h1>Surabaya lebih baik, <em>dimulai dari laporanmu.</em></h1>
               <p>Jalan berlubang, saluran tersumbat, lampu jalan mati, hingga trotoar rusak—laporkan titik masalah di 31 kecamatan dan pantau tindak lanjutnya secara transparan.</p>
               <div className="laporcak-hero-actions">
@@ -2219,7 +2286,7 @@ function App() {
                     }
                   }}
                 >
-                  Laporkan Kerusakan <span>→</span>
+                  {user ? 'Buat Laporan' : 'Login Sekarang'} <ArrowIcon />
                 </button>
                 <a className="laporcak-outline" href="#peta">Jelajahi Peta Surabaya</a>
               </div>
@@ -2227,11 +2294,14 @@ function App() {
             </div>
 
             <div className="laporcak-hero-panel">
-              <div className="laporcak-panel-top"><span>PANTAUAN SURABAYA</span><span className="laporcak-live-label">● LIVE DATA</span></div>
-              <div className="laporcak-city-outline" aria-hidden="true">
-                <div className="laporcak-city-grid" />
-                <div className="laporcak-map-pins"><i /><i /><i /><i /><i /></div>
-                <div className="laporcak-city-caption">SURABAYA<br/><b>31 KECAMATAN</b></div>
+              <div className="laporcak-panel-top"><span>PETA INTERAKTIF SURABAYA</span><span className="laporcak-live-label">31 KECAMATAN</span></div>
+              <div className="laporcak-city-map">
+                <Suspense fallback={<div className="laporcak-city-map-loading" role="status">Memuat peta kecamatan…</div>}>
+                  <SurabayaMapPreview
+                    selectedDistrict={heroDistrictSelected}
+                    onDistrictSelect={setHeroDistrictSelected}
+                  />
+                </Suspense>
               </div>
               <div className="laporcak-panel-stats">
                 <div><strong>{reportSummary?.total_count == null ? '—' : <CountUp to={reportSummary.total_count} duration={1200} />}</strong><span>Total laporan</span></div>
@@ -2250,19 +2320,19 @@ function App() {
             <h2>Masalah infrastruktur, <em>satu pintu.</em></h2>
             <p>Pilih kategori yang paling sesuai dengan kondisi di lapangan.</p>
           </div>
-          <div className="laporcak-service-grid">
+          <div className="laporcak-service-grid" role="region" aria-label="Kategori laporan infrastruktur" tabIndex={0}>
             {[
-              ['01', 'Jalan rusak & berlubang', 'Kerusakan aspal, jalan ambles, atau permukaan jalan membahayakan.', '↗'],
-              ['02', 'Drainase & banjir', 'Saluran tersumbat, genangan, limpasan air, atau gorong-gorong rusak.', '⌁'],
-              ['03', 'Penerangan jalan', 'Lampu PJU mati, tiang rusak, atau penerangan yang tidak memadai.', '✳'],
-              ['04', 'Trotoar & pedestrian', 'Trotoar pecah, jalur difabel terhalang, atau penutup drainase hilang.', '↔'],
-              ['05', 'Jembatan & gorong-gorong', 'Kerusakan struktur, pagar pengaman, atau akses penyeberangan.', '⌑'],
-              ['06', 'Rambu & marka jalan', 'Rambu hilang, marka pudar, atau perlengkapan keselamatan rusak.', '⊕'],
-              ['07', 'Fasilitas umum', 'Halte, bangku taman, fasilitas olahraga, dan sarana publik lainnya.', '▦'],
-              ['08', 'Taman & ruang publik', 'Area hijau, pohon pelindung, dan ruang publik yang perlu perbaikan.', '⌂']
-            ].map(([no, title, description, icon], index) => (
+              ['01', 'Jalan rusak & berlubang', 'Kerusakan aspal, jalan ambles, atau permukaan jalan membahayakan.'],
+              ['02', 'Drainase & banjir', 'Saluran tersumbat, genangan, limpasan air, atau gorong-gorong rusak.'],
+              ['03', 'Penerangan jalan', 'Lampu PJU mati, tiang rusak, atau penerangan yang tidak memadai.'],
+              ['04', 'Trotoar & pedestrian', 'Trotoar pecah, jalur difabel terhalang, atau penutup drainase hilang.'],
+              ['05', 'Jembatan & gorong-gorong', 'Kerusakan struktur, pagar pengaman, atau akses penyeberangan.'],
+              ['06', 'Rambu & marka jalan', 'Rambu hilang, marka pudar, atau perlengkapan keselamatan rusak.'],
+              ['07', 'Fasilitas umum', 'Halte, bangku taman, fasilitas olahraga, dan sarana publik lainnya.'],
+              ['08', 'Taman & ruang publik', 'Area hijau, pohon pelindung, dan ruang publik yang perlu perbaikan.']
+            ].map(([no, title, description], index) => (
               <article className="laporcak-service-card reveal" data-reveal="zoom" style={{ '--d': `${index * 70}ms` }} key={no}>
-                <div className="laporcak-service-card-top"><span>{no}</span><b>{icon}</b></div>
+                <div className="laporcak-service-card-top"><span>{no}</span></div>
                 <h3>{title}</h3>
                 <p>{description}</p>
               </article>
@@ -2274,7 +2344,6 @@ function App() {
           <div className="section-wrap">
             <div className="laporcak-map-heading reveal" data-reveal="left">
               <div>
-                <span className="laporcak-kicker">PETA KOTA · OPENSTREETMAP · 3D</span>
                 <h2>Lihat kondisi <em>Surabaya.</em></h2>
                 <p>Setiap kecamatan memiliki warna wilayah sendiri. Pilih kecamatan pada legenda untuk menyaring titik laporan.</p>
               </div>
@@ -2286,7 +2355,11 @@ function App() {
                 <div><span className="laporcak-map-indicator" /> Peta administrasi 31 kecamatan</div>
                 <div className="laporcak-map-toolbar-right">
                   {selectedDistrictFilter && <button type="button" onClick={() => setSelectedDistrictFilter('')}>Hapus filter: {selectedDistrictFilter} ×</button>}
-                  <span title={mapLoadError || mapRealtimeError || undefined}>{mapLiveStatus === 'live' ? '● Live' : mapLiveStatus === 'error' ? '○ Terputus' : '◌ Menghubungkan'}</span>
+                  {mapLiveStatus !== 'error' && (
+                    <span title={mapLoadError || mapRealtimeError || undefined}>
+                      {mapLiveStatus === 'live' ? '● Live' : '◌ Menghubungkan'}
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="laporcak-map-stage">
@@ -2370,7 +2443,7 @@ function App() {
 
         <section id="statistik" className="laporcak-impact">
           <div className="section-wrap">
-            <div className="laporcak-impact-heading reveal" data-reveal="left"><span className="laporcak-kicker">DATA TERBUKA</span><h2>Perkembangan laporan <em>Surabaya.</em></h2><p>Ringkasan laporan yang tercatat di LaporCak.</p></div>
+            <div className="laporcak-impact-heading reveal" data-reveal="left"><span className="laporcak-kicker">DATA TERBUKA</span><h2>Perkembangan laporan <em>Surabaya.</em></h2><p>Ringkasan laporan yang tercatat di KoCAK.</p></div>
             <div className="laporcak-impact-grid reveal" data-reveal="zoom">
               {[
                 [reportSummary?.total_count, 'Laporan masuk'],
@@ -2396,7 +2469,7 @@ function App() {
               }
             }}
           >
-            Mulai Buat Laporan <span>→</span>
+            Mulai Buat Laporan <ArrowIcon />
           </button>
         </section>
       </main>
@@ -2405,8 +2478,8 @@ function App() {
         <div className="section-wrap">
           <div className="laporcak-footer-main">
             <a className="laporcak-brand" href="#beranda">
-              <span className="laporcak-brand-mark">LC</span>
-              <span><strong>LaporCak</strong><small>Suara Warga, Aksi Nyata</small></span>
+              <img className="laporcak-brand-mark" src="/kocak-logo.png" alt="" />
+              <span><strong>KoCAK</strong><small>Komplain Cak</small></span>
             </a>
             <p>Platform pelaporan infrastruktur publik untuk Kota Surabaya.</p>
             <div className="laporcak-footer-contact">
@@ -2415,7 +2488,7 @@ function App() {
               <a href="tel:+6283846065216">+62 838 4606 5216</a>
             </div>
           </div>
-          <small className="laporcak-footer-copyright">© 2026 LaporCak · Peta © OpenStreetMap contributors</small>
+          <small className="laporcak-footer-copyright">© 2026 KoCAK</small>
         </div>
       </footer>
       {user && <SupportChatbot />}

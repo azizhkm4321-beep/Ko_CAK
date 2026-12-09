@@ -1,4 +1,4 @@
-# LaporCak
+# KoCAK
 
 Platform pelaporan infrastruktur publik Kota Surabaya berbasis React, Vite, MapLibre, OpenStreetMap, dan Supabase. Warga dapat melaporkan masalah infrastruktur di 31 kecamatan, melacak progres, dan mengatur persetujuan publikasi lokasi/foto. Admin dapat memverifikasi laporan, memberi catatan tindak lanjut, melihat statistik, serta mengekspor data.
 
@@ -35,7 +35,7 @@ Pada **Supabase Dashboard → Authentication → URL Configuration**, tambahkan 
 Asisten hanya ditampilkan kepada pengguna yang sudah login. Supabase Edge Function juga memverifikasi sesi pengguna, jadi menyembunyikan widget di frontend saja tidak memberikan akses. Kunci Gemini disimpan sebagai environment secret di server Supabase dan tidak pernah dikirim ke browser. Isi percakapan tidak disimpan di database aplikasi, tetapi pertanyaan dikirim ke Google Gemini dan tunduk pada kebijakan penyedia. Pembatasan server membatasi 8 permintaan per menit per alamat IP (disimpan sebagai hash) dan 30 permintaan per menit secara keseluruhan.
 
 1. Jalankan `supabase-chatbot-rate-limit.sql` satu kali pada SQL Editor Supabase.
-2. Salin `supabase/functions/.env.example` menjadi `supabase/functions/.env`. Buat Gemini API key melalui Google AI Studio, lalu isi `GEMINI_API_KEY` pada file `.env` tersebut. Tambahkan origin aplikasi produksi ke `CHATBOT_ALLOWED_ORIGINS` (tanpa garis miring di akhir). File `.env` diabaikan Git; jangan masukkan key ke frontend atau repository.
+2. Buat Gemini API key baru melalui Google AI Studio. Untuk pengembangan lokal, salin `supabase/functions/.env.example` menjadi `supabase/functions/.env`, lalu isi `GEMINI_API_KEY` di file lokal tersebut. Tambahkan origin aplikasi produksi ke `CHATBOT_ALLOWED_ORIGINS` (tanpa garis miring di akhir). File `.env` diabaikan Git; jangan menaruh, memecah, atau meng-obfuscate key di source code, frontend, atau repository.
 3. Untuk menjalankan function secara lokal, gunakan `supabase functions serve chatbot --env-file supabase/functions/.env`.
 4. Untuk mengatur environment produksi dan deploy, jalankan:
 
@@ -46,6 +46,8 @@ Asisten hanya ditampilkan kepada pengguna yang sudah login. Supabase Edge Functi
 
    Deploy tanpa `--no-verify-jwt` agar gateway Supabase mewajibkan JWT. Function juga memvalidasi sesi terhadap Supabase Auth.
 5. Atur batas penggunaan dan pemantauan biaya pada Google AI Studio/Google Cloud. Rate limit bukan pengganti kuota provider.
+
+Jika key pernah dibagikan di chat, log, atau repository, segera cabut key tersebut di Google AI Studio dan buat key baru. Simpan key baru sebagai Supabase secret; jangan gunakan kembali key yang sudah terekspos. FAQ KoCAK umum dijawab dengan aturan lokal yang tervalidasi; pertanyaan lain diteruskan ke Gemini dengan panduan produk sebagai konteks.
 
 ### Catatan migrasi
 

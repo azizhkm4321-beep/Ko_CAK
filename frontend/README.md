@@ -1,4 +1,4 @@
-# LaporCak frontend
+# KoCAK frontend
 
 Frontend React + Vite untuk platform pelaporan infrastruktur Kota Surabaya.
 Panduan setup Supabase, OAuth Google, dan skenario uji ada di [`../README.md`](../README.md) dan [`../PANDUAN-UJI.md`](../PANDUAN-UJI.md).

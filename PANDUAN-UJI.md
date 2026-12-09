@@ -1,4 +1,4 @@
-# Panduan Uji LaporCak
+# Panduan Uji KoCAK
 
 Panduan ini digunakan setelah source frontend dan `supabase-schema.sql` diterapkan pada proyek Supabase pengujian.
 

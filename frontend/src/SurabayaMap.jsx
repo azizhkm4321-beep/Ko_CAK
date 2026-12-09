@@ -178,6 +178,26 @@ function pointInRing(point, ring) {
   return inside
 }
 
+function pointInPolygon(point, rings) {
+  if (!Array.isArray(rings) || !Array.isArray(rings[0]) || !pointInRing(point, rings[0])) return false
+  return !rings.slice(1).some(ring => pointInRing(point, ring))
+}
+
+function findDistrictAtCoordinates(point, featureCollection) {
+  for (const feature of featureCollection?.features ?? []) {
+    const geometry = feature.geometry
+    const polygons = geometry?.type === 'Polygon'
+      ? [geometry.coordinates]
+      : geometry?.type === 'MultiPolygon'
+        ? geometry.coordinates
+        : []
+    if (polygons.some(polygon => pointInPolygon(point, polygon))) {
+      return feature.properties?.laporcak_name ?? ''
+    }
+  }
+  return ''
+}
+
 function overpassToFeatureCollection(payload) {
   if (!Array.isArray(payload?.elements)) throw new Error('Respons Overpass tidak berisi daftar elemen.')
   const relations = payload.elements.filter(element => element.type === 'relation')
@@ -347,11 +367,13 @@ function SurabayaMap({
   reports = [],
   picker = false,
   selectedLocation = null,
+  currentLocationRequest = null,
   focusReportId = null,
   focusRequestVersion = 0,
   selectedDistrict = '',
   onDistrictSelect,
-  onLocationSelect
+  onLocationSelect,
+  onCurrentLocationError
 }) {
   const mapContainer = useRef(null)
   const attributionSlot = useRef(null)
@@ -360,6 +382,7 @@ function SurabayaMap({
   const districtGeoJSON = useRef(null)
   const selectedLocationMarker = useRef(null)
   const onLocationSelectRef = useRef(onLocationSelect)
+  const onCurrentLocationErrorRef = useRef(onCurrentLocationError)
   const onDistrictSelectRef = useRef(onDistrictSelect)
   const selectedDistrictRef = useRef(selectedDistrict)
   const reportsRef = useRef(reports)
@@ -369,6 +392,7 @@ function SurabayaMap({
   const [mapStyleError, setMapStyleError] = useState('')
 
   useEffect(() => { onLocationSelectRef.current = onLocationSelect }, [onLocationSelect])
+  useEffect(() => { onCurrentLocationErrorRef.current = onCurrentLocationError }, [onCurrentLocationError])
   useEffect(() => { onDistrictSelectRef.current = onDistrictSelect }, [onDistrictSelect])
   useEffect(() => { selectedDistrictRef.current = selectedDistrict }, [selectedDistrict])
   useEffect(() => { reportsRef.current = reports }, [reports])
@@ -702,6 +726,25 @@ function SurabayaMap({
       .addTo(map)
   }, [picker, selectedLocation, districtState])
 
+  useEffect(() => {
+    const map = mapInstance.current
+    if (!picker || !currentLocationRequest || !map || districtState === 'loading') return
+    if (districtState !== 'ready' || !districtGeoJSON.current) {
+      onCurrentLocationErrorRef.current?.('Batas kecamatan Surabaya belum tersedia. Pilih titik lokasi langsung pada peta.')
+      return
+    }
+
+    const { latitude, longitude } = currentLocationRequest
+    const district = findDistrictAtCoordinates([longitude, latitude], districtGeoJSON.current)
+    if (!district) {
+      onCurrentLocationErrorRef.current?.('Lokasi perangkat berada di luar wilayah kecamatan Surabaya.')
+      return
+    }
+
+    onLocationSelectRef.current?.({ latitude, longitude, district })
+    map.flyTo({ center: [longitude, latitude], zoom: 15.5, pitch: 35, bearing: 0, duration: 900 })
+  }, [picker, currentLocationRequest, districtState])
+
   const displayedDistricts = loadedDistricts.length ? loadedDistricts : SURABAYA_DISTRICTS
 
   return (
@@ -763,3 +806,111 @@ function SurabayaMap({
 }
 
 export default SurabayaMap
+
+function districtPath(geometry, projectPoint) {
+  const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates
+  return polygons.flatMap(polygon => polygon.map(ring => {
+    if (!ring.length) return ''
+    const points = ring.map(projectPoint)
+    return `M${points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}Z`
+  })).filter(Boolean).join('')
+}
+
+function districtCenter(geometry) {
+  const points = collectCoordinatePairs(geometry.coordinates)
+  if (!points.length) return null
+  const bounds = points.reduce((result, [longitude, latitude]) => ({
+    west: Math.min(result.west, longitude),
+    east: Math.max(result.east, longitude),
+    south: Math.min(result.south, latitude),
+    north: Math.max(result.north, latitude)
+  }), { west: Infinity, east: -Infinity, south: Infinity, north: -Infinity })
+  return [(bounds.west + bounds.east) / 2, (bounds.south + bounds.north) / 2]
+}
+
+export function SurabayaMapPreview({ selectedDistrict = '', onDistrictSelect }) {
+  const [districtGeoJSON, setDistrictGeoJSON] = useState(null)
+  const [districtError, setDistrictError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    getSurabayaDistrictData()
+      .then(data => {
+        if (!cancelled) setDistrictGeoJSON(data.geojson)
+      })
+      .catch(error => {
+        if (!cancelled) setDistrictError(error.message || 'Batas kecamatan gagal dimuat.')
+      })
+    return () => { cancelled = true }
+  }, [])
+
+  const features = useMemo(() => {
+    if (!districtGeoJSON) return []
+    const bounds = getBoundsFromFeatures(districtGeoJSON.features)
+    if (!bounds) return []
+
+    const width = 560
+    const height = 260
+    const padding = 12
+    const west = bounds.getWest()
+    const east = bounds.getEast()
+    const south = bounds.getSouth()
+    const north = bounds.getNorth()
+    const projectPoint = ([longitude, latitude]) => [
+      padding + ((longitude - west) / (east - west)) * (width - padding * 2),
+      padding + ((north - latitude) / (north - south)) * (height - padding * 2)
+    ]
+
+    return districtGeoJSON.features.map(feature => {
+      const name = feature.properties.laporcak_name
+      const center = districtCenter(feature.geometry)
+      const [x, y] = center ? projectPoint(center) : [0, 0]
+      return {
+        name,
+        color: feature.properties.laporcak_color,
+        path: districtPath(feature.geometry, projectPoint),
+        x,
+        y
+      }
+    })
+  }, [districtGeoJSON])
+
+  if (districtError) {
+    return <div className="laporcak-city-map-loading is-error" role="status">Peta kecamatan belum dapat dimuat.</div>
+  }
+  if (!features.length) {
+    return <div className="laporcak-city-map-loading" role="status">Memuat peta kecamatan…</div>
+  }
+
+  const selectDistrict = name => onDistrictSelect?.(selectedDistrict === name ? '' : name)
+  const handleKeyDown = (event, name) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    selectDistrict(name)
+  }
+
+  return (
+    <svg
+      className="laporcak-district-map"
+      viewBox="0 0 560 260"
+      role="group"
+      aria-label="Peta ilustrasi kecamatan di Kota Surabaya"
+    >
+      {features.map(feature => (
+        <g
+          key={feature.name}
+          className={`laporcak-district-map-region${selectedDistrict === feature.name ? ' is-selected' : ''}`}
+          role="button"
+          tabIndex={0}
+          aria-label={`Pilih Kecamatan ${feature.name}`}
+          aria-pressed={selectedDistrict === feature.name}
+          onClick={() => selectDistrict(feature.name)}
+          onKeyDown={event => handleKeyDown(event, feature.name)}
+        >
+          <path d={feature.path} fill={feature.color} />
+          <text x={feature.x} y={feature.y}>{feature.name}</text>
+        </g>
+      ))}
+    </svg>
+  )
+}
