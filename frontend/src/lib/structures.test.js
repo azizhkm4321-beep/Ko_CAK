@@ -16,14 +16,34 @@ test('Stack menerapkan LIFO dengan push, peek, dan pop', () => {
 
 test('Queue menerapkan FIFO dengan enqueue dan dequeue', () => {
   const queue = new Queue(); queue.enqueue('A'); queue.enqueue('B')
+  assert.equal(queue.peek(), 'A')
   assert.equal(queue.dequeue(), 'A'); assert.equal(queue.dequeue(), 'B'); assert.equal(queue.dequeue(), null)
+  assert.equal(queue.size, 0)
 })
 
-test('Linked List menambah, mencari, menghapus, dan traversal node', () => {
+test('Queue tetap FIFO setelah melewati ambang pemadatan internal', () => {
+  const queue = new Queue()
+  for (let i = 0; i < 150; i += 1) queue.enqueue(i)
+  for (let i = 0; i < 100; i += 1) assert.equal(queue.dequeue(), i)
+  for (let i = 150; i < 220; i += 1) queue.enqueue(i)
+  assert.equal(queue.size, 120)
+  assert.deepEqual(queue.toArray().slice(0, 4), [100, 101, 102, 103])
+  for (let i = 100; i < 220; i += 1) assert.equal(queue.dequeue(), i)
+  assert.equal(queue.dequeue(), null)
+})
+
+test('Linked List menambah, mencari ID/kode, menghapus, dan traversal node', () => {
   const list = new LinkedList(); reports.forEach(report => list.append(report))
-  assert.equal(list.length, 4); assert.equal(list.findById(2).code, 'KC-2')
-  assert.equal(list.removeById(1).code, 'KC-1'); assert.equal(list.length, 3)
+  assert.equal(list.length, 4)
+  assert.equal(list.findById(2).code, 'KC-2')
+  assert.equal(list.findById('KC-3').id, 3)
+  assert.equal(list.removeById('KC-1').code, 'KC-1')
+  assert.equal(list.length, 3)
   assert.deepEqual(list.toArray().map(item => item.id), [2, 3, 4])
+  assert.equal(list.removeById('KC-4').id, 4)
+  list.append({ id: 5, code: 'KC-5' })
+  assert.deepEqual(list.toArray().map(item => item.id), [2, 3, 5])
+  assert.equal(list.tail.value.id, 5)
 })
 
 test('Tree menyusun kategori dan kecamatan lalu traversal rekursif', () => {

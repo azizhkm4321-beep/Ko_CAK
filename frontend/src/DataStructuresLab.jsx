@@ -37,6 +37,19 @@ function DataStructuresLab({ reports }) {
     setStackVersion(version => version + 1)
     setStackMessage(action ? `Pop berhasil: ${action.label}` : 'Stack kosong, tidak ada aktivitas yang dapat di-pop.')
   }
+  const addLinkedNode = () => {
+    const suffix = Date.now().toString().slice(-6)
+    const demoNode = {
+      id: `demo-${Date.now()}`,
+      code: `DEMO-${suffix}`,
+      title: 'Node demonstrasi',
+      category: 'Uji struktur data',
+      district: 'Data simulasi'
+    }
+    linkedList.append(demoNode)
+    setLinkedAction(`Node ${demoNode.code} ditambahkan ke salinan demonstrasi. Database tidak diubah.`)
+  }
+
   const removeLinkedHead = () => {
     if (!linkedList.head) { setLinkedAction('Linked List kosong.'); return }
     const removed = linkedList.removeById(linkedList.head.value.id)
@@ -81,7 +94,7 @@ function DataStructuresLab({ reports }) {
         <article className={card}>
           <div className="flex items-center justify-between gap-3"><h3 className="text-lg font-extrabold">3. Linked List</h3><span className="rounded-full bg-sky-50 px-3 py-1 text-xs font-bold text-sky-700">Node / Next</span></div>
           <p className="mt-2 text-sm text-slate-600">Setiap laporan disimpan sebagai node yang menunjuk ke node berikutnya. Data ditelusuri melalui pointer <code>next</code>.</p>
-          <div className="mt-4 flex flex-wrap items-center gap-2"><input aria-label="ID laporan untuk pencarian linked list" value={linkedSearch} onChange={event => setLinkedSearch(event.target.value)} placeholder="Masukkan ID laporan" className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"/><button className={button} onClick={() => setLinkedAction(searchedReport ? `Ditemukan: ${searchedReport.code} — ${searchedReport.title}` : 'Node dengan ID tersebut tidak ditemukan.')}>Cari node</button><button className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold" onClick={removeLinkedHead} disabled={!linkedList.length}>Hapus head (uji)</button></div>
+          <div className="mt-4 flex flex-wrap items-center gap-2"><input aria-label="ID atau kode laporan untuk pencarian linked list" value={linkedSearch} onChange={event => setLinkedSearch(event.target.value)} placeholder="Masukkan ID/kode laporan" className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"/><button className={button} onClick={() => setLinkedAction(searchedReport ? `Ditemukan: ${searchedReport.code || searchedReport.id} — ${searchedReport.title}` : 'Node dengan ID/kode tersebut tidak ditemukan.')}>Cari node</button><button className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold" onClick={addLinkedNode}>Tambah node (uji)</button><button className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold" onClick={removeLinkedHead} disabled={!linkedList.length}>Hapus head (uji)</button></div>
           <p className="mt-3 text-sm text-teal-800" role="status">{linkedAction || `Terdapat ${linkedList.length} node dalam Linked List.`}</p>
           <div className="mt-3 flex flex-wrap items-center gap-2">{linkedList.toArray().slice(0, 6).map((item, index) => <div key={item.id} className="flex items-center gap-2"><span className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold">{item.code || item.id}</span>{index < Math.min(linkedList.length, 6) - 1 && <span className="text-sky-600">→</span>}</div>)}{linkedList.length > 6 && <span className="text-xs text-slate-500">… +{linkedList.length - 6} node</span>}<span className="text-xs font-bold text-slate-500">→ NULL</span></div>
           <p className="mt-2 text-xs text-slate-500">Penghapusan pada tombol uji hanya mengubah salinan struktur di memori, bukan menghapus laporan asli.</p>
@@ -110,7 +123,7 @@ function DataStructuresLab({ reports }) {
           <p className="mt-2 text-xs text-slate-500">Jumlah vertex: {graph.vertices.length}. Edge dibentuk berdasarkan kesamaan kategori laporan, bukan kedekatan geografis atau jalur jalan.</p>
         </article>
       </div>
-      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5 text-sm leading-6 text-slate-600"><strong className="text-slate-800">Catatan pengujian:</strong> Queue dan struktur laporan membaca data aktual dari database yang telah dimuat dashboard. Tombol Stack, pencarian/penghapusan Linked List, serta traversal Graph dapat dicoba saat presentasi. Operasi demonstrasi tidak menghapus atau mengubah laporan asli. Kompleksitas umum: Stack push/pop O(1), Queue enqueue/dequeue O(1) secara amortisasi, Linked List pencarian/penghapusan O(n), Tree traversal O(n), dan BFS O(V + E).</div>
+      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5 text-sm leading-6 text-slate-600"><strong className="text-slate-800">Catatan pengujian:</strong> Queue dan struktur laporan membaca data aktual dari database yang telah dimuat dashboard. Tombol Stack, pencarian/penghapusan Linked List, serta traversal Graph dapat dicoba saat presentasi. Operasi demonstrasi tidak menghapus atau mengubah laporan asli. Kompleksitas umum: Stack push/pop O(1) secara amortisasi; Queue enqueue/dequeue O(1) secara amortisasi dengan indeks head; Linked List append O(1), pencarian/penghapusan O(n), dan traversal O(n); Tree traversal O(n); BFS O(V + E).</div>
     </section>
   )
 }

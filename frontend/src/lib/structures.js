@@ -13,48 +13,75 @@ export class Stack {
 // QUEUE (FIFO): antrean laporan berstatus Menunggu, dari yang paling lama masuk.
 export class Queue {
   #items = []
-  enqueue(item) { this.#items.push(item); return this.size }
-  dequeue() { return this.#items.shift() ?? null }
-  peek() { return this.#items[0] ?? null }
-  get size() { return this.#items.length }
-  toArray() { return [...this.#items] }
+  #head = 0
+
+  enqueue(item) {
+    this.#items.push(item)
+    return this.size
+  }
+
+  dequeue() {
+    if (this.size === 0) return null
+    const item = this.#items[this.#head]
+    this.#items[this.#head] = undefined
+    this.#head += 1
+
+    // Pemadatan sesekali mencegah slot lama terus menumpuk.
+    // Biaya salin tersebar ke banyak operasi dequeue (amortized O(1)).
+    if (this.#head >= 64 && this.#head * 2 >= this.#items.length) {
+      this.#items = this.#items.slice(this.#head)
+      this.#head = 0
+    }
+    return item ?? null
+  }
+
+  peek() { return this.#items[this.#head] ?? null }
+  get size() { return this.#items.length - this.#head }
+  toArray() { return this.#items.slice(this.#head) }
 }
 
 // LINKED LIST: node terhubung melalui pointer next; mendukung tambah, hapus, cari, traversal.
 export class LinkedList {
   head = null
+  tail = null
   length = 0
+
   append(value) {
     const node = { value, next: null }
     if (!this.head) this.head = node
-    else {
-      let current = this.head
-      while (current.next) current = current.next
-      current.next = node
-    }
+    else this.tail.next = node
+    this.tail = node
     this.length += 1
     return node
   }
+
   removeById(id) {
     if (!this.head) return null
-    if (String(this.head.value.id) === String(id)) {
+    const matches = value => String(value.id) === String(id) || String(value.code) === String(id)
+
+    if (matches(this.head.value)) {
       const removed = this.head.value
       this.head = this.head.next
       this.length -= 1
+      if (!this.head) this.tail = null
       return removed
     }
+
     let current = this.head
-    while (current.next && String(current.next.value.id) !== String(id)) current = current.next
+    while (current.next && !matches(current.next.value)) current = current.next
     if (!current.next) return null
-    const removed = current.next.value
-    current.next = current.next.next
+
+    const removedNode = current.next
+    current.next = removedNode.next
+    if (this.tail === removedNode) this.tail = current
     this.length -= 1
-    return removed
+    return removedNode.value
   }
+
   findById(id) {
     let current = this.head
     while (current) {
-      if (String(current.value.id) === String(id)) return current.value
+      if (String(current.value.id) === String(id) || String(current.value.code) === String(id)) return current.value
       current = current.next
     }
     return null

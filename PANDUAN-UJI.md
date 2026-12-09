@@ -69,7 +69,7 @@ Dashboard admin kini memuat **Laboratorium Struktur Data KoCAK** yang membaca da
 
 1. **Stack (LIFO):** riwayat aktivitas pada modul demonstrasi. Tombol Push menambah aktivitas, Peek melihat elemen teratas, dan Pop/Undo mengeluarkan aktivitas terakhir.
 2. **Queue (FIFO):** laporan berstatus `Menunggu` dimasukkan menurut waktu masuk. Enqueue membentuk antrean, Dequeue simulasi mengeluarkan laporan terdepan. Simulasi tidak mengubah status/database.
-3. **Linked List:** laporan dibentuk menjadi node dengan pointer `next`; tersedia traversal, pencarian ID, dan penghapusan head pada salinan memori (tidak menghapus data database).
+3. **Linked List:** laporan dibentuk menjadi node dengan pointer `next`; tersedia tambah node uji, pencarian berdasarkan ID atau kode laporan, hapus head pada salinan memori, dan traversal (tidak mengubah data database).
 4. **Rekursif:** fungsi `traverseTreeRecursive` memanggil dirinya sendiri untuk menelusuri seluruh node hierarki.
 5. **Tree:** hierarki laporan: root → kategori → kecamatan → laporan.
 6. **Graph:** vertex adalah kecamatan yang mempunyai laporan; edge menghubungkan dua kecamatan yang mempunyai kategori laporan yang sama. BFS menelusuri komponen graf. Graph ini memodelkan keterkaitan data laporan, bukan rute jalan atau kedekatan geografis.
@@ -88,6 +88,6 @@ npm run build
 npm run dev
 ```
 
-Pengujian unit mencakup operasi Stack, Queue, Linked List, pembentukan Tree dan traversal rekursif, pembentukan Graph dan BFS, serta antrean laporan berdasarkan waktu. Jalankan juga pengujian manual melalui akun admin setelah login untuk melihat data laporan aktual.
+Pengujian unit mencakup operasi Stack, Queue (termasuk FIFO setelah pemadatan internal), Linked List (tambah, cari berdasarkan ID/kode, hapus, traversal), pembentukan Tree dan traversal rekursif, pembentukan Graph dan BFS, serta antrean laporan berdasarkan waktu. Jalankan juga pengujian manual melalui akun admin setelah login untuk melihat data laporan aktual.
 
 **Catatan:** Stack dan operasi hapus Linked List adalah simulasi akademik di memori; Queue juga simulasi dequeue dan tidak mengubah status laporan asli. Graph memakai hubungan kesamaan kategori laporan antar-kecamatan, bukan peta jalan. Penjelasan ini harus disampaikan secara jujur saat presentasi.
