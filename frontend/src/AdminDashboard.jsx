@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './lib/supabase'
 import { SURABAYA_BOUNDS, SURABAYA_CENTER, SURABAYA_DISTRICTS } from './surabayaConfig.js'
 import ArrowIcon from './ArrowIcon.jsx'
+import DataStructuresLab from './DataStructuresLab.jsx'
 
 const SurabayaMap = lazy(() => import('./SurabayaMap.jsx'))
 
@@ -345,6 +346,8 @@ function AdminDashboard({ adminEmail, onSignOut }) {
             </article>
           ))}
         </section>
+
+        <DataStructuresLab reports={reports} />
 
         {realtimeNotice && (
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900" role="status">

@@ -62,3 +62,32 @@ Panduan ini digunakan setelah source frontend dan `supabase-schema.sql` diterapk
 4. Aplikasi mencoba layanan GeoJSON `wilayah-id` lebih dahulu (`regency_code=35.78`, lalu `3578`), kemudian mencoba dua server Overpass OpenStreetMap sebagai fallback untuk relasi `boundary=administrative`, `admin_level=6`.
 5. Jika tetap muncul `Batas wilayah gagal dimuat`, buka DevTools → Network/Console. Periksa apakah request ke layanan `wilayah-id` atau Overpass diblokir oleh jaringan, CORS, rate limit, atau timeout. Jangan menganggap peta siap sebelum jumlah kecamatan menunjukkan 31.
 6. Uji pada zoom kota (sekitar 10–13) agar semua bidang terlihat; bangunan 3D muncul setelah zoom lebih dekat.
+
+## Modul struktur data untuk penilaian proyek akhir
+
+Dashboard admin kini memuat **Laboratorium Struktur Data KoCAK** yang membaca data laporan dari tabel `reports` dan menyediakan pengujian enam konsep wajib:
+
+1. **Stack (LIFO):** riwayat aktivitas pada modul demonstrasi. Tombol Push menambah aktivitas, Peek melihat elemen teratas, dan Pop/Undo mengeluarkan aktivitas terakhir.
+2. **Queue (FIFO):** laporan berstatus `Menunggu` dimasukkan menurut waktu masuk. Enqueue membentuk antrean, Dequeue simulasi mengeluarkan laporan terdepan. Simulasi tidak mengubah status/database.
+3. **Linked List:** laporan dibentuk menjadi node dengan pointer `next`; tersedia traversal, pencarian ID, dan penghapusan head pada salinan memori (tidak menghapus data database).
+4. **Rekursif:** fungsi `traverseTreeRecursive` memanggil dirinya sendiri untuk menelusuri seluruh node hierarki.
+5. **Tree:** hierarki laporan: root → kategori → kecamatan → laporan.
+6. **Graph:** vertex adalah kecamatan yang mempunyai laporan; edge menghubungkan dua kecamatan yang mempunyai kategori laporan yang sama. BFS menelusuri komponen graf. Graph ini memodelkan keterkaitan data laporan, bukan rute jalan atau kedekatan geografis.
+
+Implementasi berada pada `frontend/src/lib/structures.js`; antarmuka uji pada `frontend/src/DataStructuresLab.jsx`; integrasi dashboard admin pada `frontend/src/AdminDashboard.jsx`; pengujian otomatis pada `frontend/src/lib/structures.test.js`.
+
+### Pengujian lokal
+
+Jalankan dari folder `frontend`:
+
+```bash
+npm ci
+npm test
+npm run lint
+npm run build
+npm run dev
+```
+
+Pengujian unit mencakup operasi Stack, Queue, Linked List, pembentukan Tree dan traversal rekursif, pembentukan Graph dan BFS, serta antrean laporan berdasarkan waktu. Jalankan juga pengujian manual melalui akun admin setelah login untuk melihat data laporan aktual.
+
+**Catatan:** Stack dan operasi hapus Linked List adalah simulasi akademik di memori; Queue juga simulasi dequeue dan tidak mengubah status laporan asli. Graph memakai hubungan kesamaan kategori laporan antar-kecamatan, bukan peta jalan. Penjelasan ini harus disampaikan secara jujur saat presentasi.
