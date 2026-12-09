@@ -100,8 +100,8 @@ with check (
 insert into public.user_roles (user_id, role)
 select id, 'admin'
 from auth.users
--- Ganti alamat contoh dengan email admin terverifikasi sebelum menjalankan SQL.
-where lower(email) = lower('admin@example.com')
+-- Akun admin yang sudah terverifikasi untuk dashboard.
+where lower(email) = lower('admin@gmail.com')
   and email_confirmed_at is not null
 on conflict (user_id) do update set role = excluded.role;
 
@@ -195,15 +195,6 @@ begin
 end;
 $$;
 
--- Laporan lama yang sebelumnya langsung tampil di peta perlu ditinjau admin.
-update public.reports
-set public_map_review_status = case
-  when public_on_map then 'Menunggu Review'
-  else 'Tidak Diajukan'
-end
-where public_map_review_status = 'Tidak Diajukan'
-  and public_on_map;
-
 create or replace function public.is_inside_surabaya_area(
   p_latitude double precision,
   p_longitude double precision
@@ -233,7 +224,6 @@ with check (
   and public.is_inside_surabaya_area(latitude, longitude)
   and (public_photo = false or (public_on_map = true and photo_path is not null))
   and length(coalesce(house_number, '')) <= 40
-  and public_map_review_status = case when public_on_map then 'Menunggu Review' else 'Tidak Diajukan' end
   and (photo_path is null or (storage.foldername(photo_path))[1] = auth.uid()::text)
   and category in ('Jalan Rusak / Berlubang', 'Drainase & Banjir', 'Penerangan Jalan Umum', 'Trotoar & Jalur Pedestrian', 'Jembatan & Gorong-gorong', 'Rambu & Marka Jalan', 'Fasilitas Umum', 'Taman & Ruang Publik', 'Lainnya')
   and district in ('Asem Rowo', 'Benowo', 'Bubutan', 'Bulak', 'Dukuh Pakis', 'Gayungan', 'Genteng', 'Gubeng', 'Gunung Anyar', 'Jambangan', 'Karang Pilang', 'Kenjeran', 'Krembangan', 'Lakarsantri', 'Mulyorejo', 'Pabean Cantian', 'Pakal', 'Rungkut', 'Sambikerep', 'Sawahan', 'Semampir', 'Simokerto', 'Sukolilo', 'Sukomanunggal', 'Tambaksari', 'Tandes', 'Tegalsari', 'Tenggilis Mejoyo', 'Wiyung', 'Wonocolo', 'Wonokromo')
@@ -245,7 +235,7 @@ with check (
 );
 
 -- Hanya fungsi terkontrol yang boleh mengubah persetujuan publikasi warga.
--- Warga tidak dapat mengubah status, catatan admin, atau keputusan moderasi.
+-- Warga tidak dapat mengubah status atau catatan admin melalui update langsung.
 revoke update on public.reports from authenticated;
 grant update (status, admin_note) on public.reports to authenticated;
 
@@ -259,10 +249,8 @@ begin
   if not new.public_on_map then
     new.public_photo := false;
     new.public_map_review_status := 'Tidak Diajukan';
-  elsif new.public_on_map is distinct from old.public_on_map then
-    new.public_map_review_status := 'Menunggu Review';
-  elsif new.public_photo is distinct from old.public_photo and new.public_photo then
-    new.public_map_review_status := 'Menunggu Review';
+  else
+    new.public_map_review_status := 'Disetujui';
   end if;
   return new;
 end;
@@ -270,7 +258,7 @@ $$;
 
 drop trigger if exists reports_set_publication_review_state on public.reports;
 create trigger reports_set_publication_review_state
-before update of public_on_map, public_photo
+before insert or update of public_on_map, public_photo
 on public.reports
 for each row execute function public.set_report_publication_review_state();
 
@@ -306,19 +294,6 @@ begin
     raise exception 'Tidak ada foto bukti yang dapat dipublikasikan.';
   end if;
 
-  if p_public_on_map and exists (
-    select 1 from public.reports
-    where id = p_report_id
-      and user_id = auth.uid()
-      and public_on_map = true
-      and public_map_review_status = 'Ditolak'
-  ) then
-    -- Toggle di dalam transaksi agar permohonan ulang masuk ke antrean review baru.
-    update public.reports
-    set public_on_map = false, public_photo = false
-    where id = p_report_id and user_id = auth.uid();
-  end if;
-
   update public.reports
   set public_on_map = p_public_on_map,
       public_photo = case when p_public_on_map then p_public_photo else false end
@@ -334,39 +309,7 @@ $$;
 revoke all on function public.update_report_public_consent(bigint, boolean, boolean) from public;
 grant execute on function public.update_report_public_consent(bigint, boolean, boolean) to authenticated;
 
-create or replace function public.admin_review_public_map(
-  p_report_id bigint,
-  p_review_status text
-)
-returns void
-language plpgsql
-security definer
-set search_path = public, pg_temp
-as $$
-begin
-  if not exists (
-    select 1 from public.user_roles
-    where user_id = auth.uid() and role = 'admin'
-  ) then
-    raise exception 'Hanya admin yang dapat memoderasi publikasi peta.';
-  end if;
-
-  if p_review_status is null or p_review_status not in ('Disetujui', 'Ditolak', 'Menunggu Review') then
-    raise exception 'Status moderasi tidak valid.';
-  end if;
-
-  update public.reports
-  set public_map_review_status = p_review_status
-  where id = p_report_id and public_on_map = true;
-
-  if not found then
-    raise exception 'Laporan tidak ditemukan atau tidak meminta publikasi peta.';
-  end if;
-end;
-$$;
-
-revoke all on function public.admin_review_public_map(bigint, text) from public;
-grant execute on function public.admin_review_public_map(bigint, text) to authenticated;
+drop function if exists public.admin_review_public_map(bigint, text);
 
 -- Batasi spam laporan pada level database: maksimal 5 laporan per akun tiap 10 menit.
 create index if not exists reports_user_created_at_idx
@@ -548,10 +491,9 @@ set search_path = public, pg_temp
 as $$
 begin
   if new.public_on_map
-    and new.public_map_review_status = 'Disetujui'
     and new.latitude is not null
     and new.longitude is not null
-    and new.status <> 'Selesai' then
+    and new.status in ('Menunggu', 'Diproses') then
     insert into public.report_map_entries (
       report_id,
       code,
@@ -605,7 +547,7 @@ $$;
 
 drop trigger if exists reports_sync_public_map on public.reports;
 create trigger reports_sync_public_map
-after insert or update of title, category, location, district, description, status, photo_name, photo_path, latitude, longitude, public_on_map, public_photo, public_map_review_status
+after insert or update of title, category, location, district, description, status, photo_name, photo_path, latitude, longitude, public_on_map, public_photo
 on public.reports
 for each row execute function public.sync_report_map_entry();
 
@@ -639,9 +581,9 @@ select
   longitude,
   created_at
 from public.reports
-where public_on_map and public_map_review_status = 'Disetujui'
+where public_on_map
   and latitude is not null and longitude is not null
-  and status <> 'Selesai'
+  and status in ('Menunggu', 'Diproses')
 on conflict (report_id) do update set
   code = excluded.code,
   title = excluded.title,
@@ -662,9 +604,9 @@ where report.id = map_entry.report_id
   and (
     report.status = 'Selesai'
     or not report.public_on_map
-    or report.public_map_review_status <> 'Disetujui'
     or report.latitude is null
     or report.longitude is null
+    or report.status not in ('Menunggu', 'Diproses')
   );
 
 -- Catatan admin dan riwayat penanganan yang dapat dilihat oleh pemilik laporan.
@@ -733,7 +675,7 @@ begin
 
     if old.public_map_review_status is distinct from new.public_map_review_status then
       insert into public.report_history (report_id, event_type, status, note, changed_by)
-      values (new.id, 'PUBLIKASI', new.status, 'Status publikasi peta: ' || new.public_map_review_status, auth.uid());
+      values (new.id, 'PUBLIKASI', new.status, 'Izin publikasi peta: ' || new.public_map_review_status, auth.uid());
     end if;
   end if;
 

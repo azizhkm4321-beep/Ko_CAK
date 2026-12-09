@@ -1,6 +1,6 @@
 # LaporCak
 
-Platform pelaporan infrastruktur publik Kota Surabaya berbasis React, Vite, MapLibre, OpenStreetMap, dan Supabase. Warga dapat melaporkan masalah infrastruktur di 31 kecamatan, melacak progres, dan mengatur persetujuan publikasi lokasi/foto. Admin dapat memverifikasi laporan, memberi catatan tindak lanjut, memoderasi peta, melihat statistik, serta mengekspor data.
+Platform pelaporan infrastruktur publik Kota Surabaya berbasis React, Vite, MapLibre, OpenStreetMap, dan Supabase. Warga dapat melaporkan masalah infrastruktur di 31 kecamatan, melacak progres, dan mengatur persetujuan publikasi lokasi/foto. Admin dapat memverifikasi laporan, memberi catatan tindak lanjut, melihat statistik, serta mengekspor data.
 
 ## Menjalankan aplikasi
 
@@ -24,11 +24,11 @@ Pada **Supabase Dashboard → Authentication → URL Configuration**, tambahkan 
 
 ### Fitur backend tambahan
 
-- **Moderasi peta publik:** permintaan warga masuk ke status `Menunggu Review`. Lokasi dan foto baru ditampilkan setelah admin memilih `Disetujui`.
-- **Persetujuan yang dapat ditarik:** warga dapat menarik persetujuan publikasi, menjadikan foto privat, atau mengajukan ulang jika ditolak.
+- **Publikasi peta langsung:** laporan berstatus `Menunggu` atau `Diproses` langsung tampil tanpa login setelah pemilik mengizinkan publikasi lokasi. Laporan `Selesai` tidak ditampilkan pada peta aktif.
+- **Izin foto terpisah:** foto hanya ditampilkan jika pemilik mengaktifkan izin foto publik; izin lokasi dan foto dapat ditarik kapan saja.
 - **Rate limit:** database membatasi maksimal 5 laporan per akun dalam 10 menit. Waktu pembuatan laporan ditetapkan oleh database agar tidak dapat dimundurkan dari client.
-- **Riwayat audit:** perubahan status, catatan admin, dan moderasi publikasi disimpan di `report_history`.
-- **Fungsi RPC aman:** `update_report_public_consent` hanya mengubah persetujuan milik pemilik laporan; `admin_review_public_map` hanya dapat digunakan akun dengan role admin.
+- **Riwayat audit:** perubahan status, catatan admin, dan perubahan izin publikasi disimpan di `report_history`.
+- **Fungsi RPC aman:** `update_report_public_consent` hanya mengubah persetujuan milik pemilik laporan.
 
 ### Asisten AI Gemini
 
@@ -49,7 +49,7 @@ Asisten hanya ditampilkan kepada pengguna yang sudah login. Supabase Edge Functi
 
 ### Catatan migrasi
 
-Saat memperbarui database yang sudah pernah digunakan, jalankan ulang file SQL secara utuh. Laporan lama yang sebelumnya meminta tampil di peta akan diubah menjadi `Menunggu Review`, sehingga admin perlu menyetujuinya kembali. Ini disengaja agar data lama tidak otomatis dipublikasikan tanpa pemeriksaan.
+Saat memperbarui database yang sudah pernah digunakan, jalankan ulang file SQL secara utuh. Skrip akan menyinkronkan laporan lama yang mengizinkan publikasi lokasi, berstatus `Menunggu` atau `Diproses`, dan memiliki koordinat ke peta publik. Foto hanya disertakan jika pemilik juga mengizinkan publikasi foto.
 
 Untuk fitur reset password, tambahkan alamat lokal dan domain produksi pada **Supabase Dashboard → Authentication → URL Configuration → Redirect URLs**. Contoh alamat lokal: `http://localhost:5173/`.
 
@@ -61,7 +61,7 @@ Untuk fitur reset password, tambahkan alamat lokal dan domain produksi pada **Su
 - Pengiriman laporan infrastruktur dengan pilihan 31 kecamatan, titik lokasi, dan foto bukti.
 - Pratinjau foto sebelum dikirim.
 - Riwayat dengan pencarian, filter status/kecamatan, pagination, dan ekspor CSV.
-- Timeline status, catatan admin, dan status moderasi publikasi.
+- Timeline status dan catatan admin.
 - Notifikasi dalam aplikasi dan notifikasi browser opsional ketika halaman tetap terbuka di latar belakang.
 - Pengaturan nama profil dan persetujuan publikasi lokasi/foto.
 - Asisten chat AI Gemini untuk panduan pelaporan dan pertanyaan umum.
@@ -70,8 +70,8 @@ Untuk fitur reset password, tambahkan alamat lokal dan domain produksi pada **Su
 
 - Statistik laporan dan ringkasan kategori.
 - Peta laporan aktif.
-- Pencarian dan filter status, kategori, kecamatan, moderasi peta, serta rentang tanggal.
-- Pagination, perubahan status, catatan untuk warga, dan moderasi publikasi peta.
+- Pencarian dan filter status, kategori, kecamatan, serta rentang tanggal.
+- Pagination, perubahan status, catatan untuk warga, dan pengelolaan laporan.
 - Pratinjau foto privat melalui signed URL.
 - Ekspor CSV dari hasil filter.
 

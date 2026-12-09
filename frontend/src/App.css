@@ -783,6 +783,7 @@ a {
 }
 
 .report-location-picker {
+  position: relative;
   height: 320px;
   overflow: hidden;
   border: 1px solid #dbe5e8;
@@ -793,6 +794,38 @@ a {
 .report-location-picker .surabaya-map-canvas {
   width: 100%;
   height: 100%;
+}
+
+.map-picker-district-control {
+  position: absolute;
+  z-index: 4;
+  top: 10px;
+  left: 10px;
+  display: grid;
+  width: min(250px, calc(100% - 20px));
+  gap: 5px;
+  padding: 9px;
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.18);
+}
+
+.map-picker-district-control span {
+  color: #334155;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.map-picker-district-control select {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 0.4rem 0.6rem;
+  background: #fff;
+  color: #0f172a;
+  font-size: 0.875rem;
 }
 
 .location-street-view-link,
@@ -1462,9 +1495,9 @@ textarea:focus {
 .map-layer-note { position: absolute; z-index: 2; left: 14px; bottom: 34px; display: inline-flex; align-items: center; gap: 8px; max-width: min(60%, 380px); padding: 8px 11px; border: 1px solid rgba(255,255,255,.75); border-radius: 9px; color: #3e5869; background: rgba(255,255,255,.91); box-shadow: 0 4px 14px rgba(10,35,50,.12); font-size: 9px; font-weight: 800; }
 .map-state-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: #e1a14a; }
 .map-state-dot.is-live { background: #16a67a; box-shadow: 0 0 0 4px rgba(22,166,122,.12); }
-.report-location-marker { width: 17px; height: 17px; border: 3px solid #fff; border-radius: 50%; background: #e49a33; box-shadow: 0 2px 12px rgba(0,0,0,.35); cursor: pointer; }
+.report-location-marker { position: relative; z-index: 1; width: 25px; height: 25px; border: 4px solid #fff; border-radius: 50%; background: #e49a33; box-shadow: 0 0 0 5px rgba(228,154,51,.32), 0 2px 12px rgba(0,0,0,.45); cursor: pointer; }
 .report-location-marker.is-done { background: #1ca77a; }
-.report-location-marker.is-processing { background: #347bc4; }
+.report-location-marker.is-processing { background: #1769bd; box-shadow: 0 0 0 5px rgba(23,105,189,.32), 0 2px 12px rgba(0,0,0,.45); }
 .report-location-marker.is-selected-location { width: 22px; height: 22px; background: #0e9e91; box-shadow: 0 0 0 8px rgba(14,158,145,.22), 0 2px 12px rgba(0,0,0,.35); }
 .report-popup-content, .district-popup-content { min-width: 180px; padding: 2px; color: #24394b; font: 12px/1.55 "Plus Jakarta Sans", sans-serif; }
 .report-popup-content h3 { margin: 5px 0; color: #122d42; font-size: 14px; font-weight: 900; }

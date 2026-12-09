@@ -14,10 +14,11 @@ function csvCell(value) {
 }
 
 function exportReportsCsv(reports) {
-  const headers = ['Kode laporan', 'Judul', 'Kategori', 'Kecamatan', 'Lokasi', 'Status', 'Moderasi peta', 'Tanggal dibuat', 'Catatan admin']
+  const headers = ['Kode laporan', 'Judul', 'Kategori', 'Kecamatan', 'Lokasi', 'Status', 'Izin tampil di peta', 'Izin foto publik', 'Tanggal dibuat', 'Catatan admin']
   const rows = reports.map(report => [
     report.code, report.title, report.category, report.district, report.location,
-    report.status, report.public_map_review_status, report.created_at, report.admin_note
+    report.status, report.public_on_map ? 'Ya' : 'Tidak', report.public_photo ? 'Ya' : 'Tidak',
+    report.created_at, report.admin_note
   ])
   const csv = [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n')
   const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' })
@@ -44,12 +45,10 @@ function AdminDashboard({ adminEmail, onSignOut }) {
   const [actionError, setActionError] = useState('')
   const [savingReportId, setSavingReportId] = useState(null)
   const [savingNoteId, setSavingNoteId] = useState(null)
-  const [savingReviewId, setSavingReviewId] = useState(null)
   const [statusFilter, setStatusFilter] = useState('Semua aktif')
   const [categoryFilter, setCategoryFilter] = useState('Semua kategori')
   const [districtFilter, setDistrictFilter] = useState('Semua kecamatan')
   const [mapDistrictSelected, setMapDistrictSelected] = useState('')
-  const [reviewFilter, setReviewFilter] = useState('Semua moderasi')
   const [fromDate, setFromDate] = useState('')
   const [realtimeNotice, setRealtimeNotice] = useState('')
   const [toDate, setToDate] = useState('')
@@ -68,7 +67,7 @@ function AdminDashboard({ adminEmail, onSignOut }) {
     const loadReports = async () => {
       const { data, error } = await supabase
         .from('reports')
-        .select('id,code,title,category,location,district,description,status,admin_note,public_on_map,public_photo,public_map_review_status,latitude,longitude,photo_name,photo_path,created_at')
+        .select('*')
         .order('created_at', { ascending: false })
 
       if (!active) return
@@ -118,8 +117,7 @@ function AdminDashboard({ adminEmail, onSignOut }) {
     total: reports.length,
     pending: reports.filter(report => report.status === 'Menunggu').length,
     processing: reports.filter(report => report.status === 'Diproses').length,
-    completed: reports.filter(report => report.status === 'Selesai').length,
-    mapReview: reports.filter(report => report.public_on_map && report.public_map_review_status === 'Menunggu Review').length
+    completed: reports.filter(report => report.status === 'Selesai').length
   }), [reports])
 
   const activeReports = useMemo(
@@ -156,7 +154,6 @@ function AdminDashboard({ adminEmail, onSignOut }) {
         || report.status === statusFilter
       const matchesCategory = categoryFilter === 'Semua kategori' || report.category === categoryFilter
       const matchesDistrict = districtFilter === 'Semua kecamatan' || report.district === districtFilter
-      const matchesReview = reviewFilter === 'Semua moderasi' || (report.public_map_review_status ?? 'Tidak Diajukan') === reviewFilter
       const reportDate = new Date(report.created_at)
       const startDate = fromDate ? new Date(`${fromDate}T00:00:00`) : null
       const endDate = toDate ? new Date(`${toDate}T23:59:59.999`) : null
@@ -170,9 +167,9 @@ function AdminDashboard({ adminEmail, onSignOut }) {
         report.admin_note
       ].some(value => value?.toLowerCase().includes(normalizedSearch))
 
-      return matchesStatus && matchesCategory && matchesDistrict && matchesReview && matchesDate && matchesSearch
+      return matchesStatus && matchesCategory && matchesDistrict && matchesDate && matchesSearch
     })
-  }, [reports, activeReports, search, statusFilter, categoryFilter, districtFilter, reviewFilter, fromDate, toDate])
+  }, [reports, activeReports, search, statusFilter, categoryFilter, districtFilter, fromDate, toDate])
 
   const categories = useMemo(
     () => [...new Set(reports.map(report => report.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'id')),
@@ -256,29 +253,6 @@ function AdminDashboard({ adminEmail, onSignOut }) {
     )))
   }
 
-  const updatePublicReviewStatus = async (report, reviewStatus) => {
-    if (!report.public_on_map || savingReviewId !== null || report.public_map_review_status === reviewStatus) return
-
-    setSavingReviewId(report.id)
-    setActionError('')
-    const { error } = await supabase.rpc('admin_review_public_map', {
-      p_report_id: report.id,
-      p_review_status: reviewStatus
-    })
-    setSavingReviewId(null)
-
-    if (error) {
-      setActionError(`Gagal memperbarui moderasi peta ${report.code}: ${error.message}`)
-      return
-    }
-
-    setReports(currentReports => currentReports.map(currentReport => (
-      currentReport.id === report.id
-        ? { ...currentReport, public_map_review_status: reviewStatus }
-        : currentReport
-    )))
-  }
-
   const focusReport = report => {
     if (
       report.latitude === null
@@ -292,6 +266,7 @@ function AdminDashboard({ adminEmail, onSignOut }) {
 
     setActionError('')
     setSelectedReportId(report.id)
+    setMapDistrictSelected('')
     setFocusRequest(currentRequest => ({
       reportId: report.id,
       version: currentRequest.version + 1
@@ -356,13 +331,12 @@ function AdminDashboard({ adminEmail, onSignOut }) {
       </header>
 
       <div className="mx-auto max-w-7xl px-6 py-10">
-        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5" aria-label="Statistik laporan">
+        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Statistik laporan">
           {[
             ['Total laporan', counts.total, 'bg-sky-50 text-sky-700'],
             ['Menunggu', counts.pending, 'bg-amber-50 text-amber-700'],
             ['Diproses', counts.processing, 'bg-blue-50 text-blue-700'],
-            ['Selesai', counts.completed, 'bg-emerald-50 text-emerald-700'],
-            ['Menunggu moderasi peta', counts.mapReview, 'bg-violet-50 text-violet-700']
+            ['Selesai', counts.completed, 'bg-emerald-50 text-emerald-700']
           ].map(([label, count, color]) => (
             <article key={label} className={`rounded-2xl p-5 shadow-sm ${color}`}>
               <p className="text-sm font-medium">{label}</p>
@@ -377,6 +351,49 @@ function AdminDashboard({ adminEmail, onSignOut }) {
             <button type="button" onClick={() => setRealtimeNotice('')} className="font-bold">Tutup</button>
           </div>
         )}
+
+        <section className="mt-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7" aria-label="Aktivitas terbaru">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold">Aktivitas Terbaru</h2>
+              <p className="mt-1 text-sm text-slate-500">Lima laporan terakhir yang masuk ke sistem.</p>
+            </div>
+            <span className="text-sm font-semibold text-slate-500">{reports.length} laporan</span>
+          </div>
+          {reports.length === 0 ? (
+            <p className="mt-5 text-sm text-slate-500">Belum ada aktivitas laporan.</p>
+          ) : (
+            <div className="mt-5 divide-y divide-slate-100">
+              {reports.slice(0, 5).map(report => (
+                <button
+                  key={report.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedReportId(report.id)
+                    setCurrentPage(1)
+                  }}
+                  className="flex w-full flex-wrap items-center justify-between gap-3 py-4 text-left transition hover:bg-slate-50"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-slate-800">{report.title || 'Tanpa judul'}</p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {report.code} · {report.category || 'Kategori belum diisi'} · {new Date(report.created_at).toLocaleString('id-ID')}
+                    </p>
+                  </div>
+                  <span className={`rounded-full px-3 py-1 text-xs font-bold ${
+                    report.status === 'Selesai'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : report.status === 'Diproses'
+                        ? 'bg-blue-50 text-blue-700'
+                        : 'bg-amber-50 text-amber-700'
+                  }`}>
+                    {report.status}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
 
         <section className="mt-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -486,12 +503,6 @@ function AdminDashboard({ adminEmail, onSignOut }) {
                   {SURABAYA_DISTRICTS.map(district => <option key={district.name} value={district.name}>{district.name}</option>)}
                 </select>
               </label>
-              <label className="text-sm font-medium text-slate-600">
-                Filter moderasi peta
-                <select value={reviewFilter} onChange={event => { setReviewFilter(event.target.value); setCurrentPage(1) }} className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5">
-                  {['Semua moderasi', 'Menunggu Review', 'Disetujui', 'Ditolak', 'Tidak Diajukan'].map(value => <option key={value} value={value}>{value}</option>)}
-                </select>
-              </label>
               <label className="text-sm font-medium text-slate-600">Tanggal dari
                 <input type="date" value={fromDate} max={toDate || undefined} onChange={event => { setFromDate(event.target.value); setCurrentPage(1) }} className="mt-1 block w-full rounded-xl border border-slate-200 px-4 py-2.5" />
               </label>
@@ -500,7 +511,7 @@ function AdminDashboard({ adminEmail, onSignOut }) {
               </label>
               <div className="flex flex-wrap items-end gap-2">
                 <button type="button" onClick={() => exportReportsCsv(filteredReports)} disabled={filteredReports.length === 0} className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50">Ekspor CSV ({filteredReports.length})</button>
-                <button type="button" onClick={() => { setSearch(''); setStatusFilter('Semua aktif'); setCategoryFilter('Semua kategori'); setDistrictFilter('Semua kecamatan'); setReviewFilter('Semua moderasi'); setFromDate(''); setToDate(''); setCurrentPage(1) }} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50">Reset filter</button>
+                <button type="button" onClick={() => { setSearch(''); setStatusFilter('Semua aktif'); setCategoryFilter('Semua kategori'); setDistrictFilter('Semua kecamatan'); setFromDate(''); setToDate(''); setCurrentPage(1) }} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50">Reset filter</button>
               </div>
             </div>
           </div>
@@ -533,7 +544,7 @@ function AdminDashboard({ adminEmail, onSignOut }) {
             </p>
           ) : (
             <div className="mt-6 overflow-x-auto">
-              <table className="w-full min-w-[1320px] border-collapse text-left">
+              <table className="w-full min-w-[1160px] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
                     <th className="px-4 py-3 font-semibold">Laporan</th>
@@ -541,7 +552,7 @@ function AdminDashboard({ adminEmail, onSignOut }) {
                     <th className="px-4 py-3 font-semibold">Dikirim</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
                     <th className="px-4 py-3 font-semibold">Catatan untuk warga</th>
-                    <th className="px-4 py-3 font-semibold">Moderasi peta</th>
+                    <th className="px-4 py-3 font-semibold">Persetujuan publik</th>
                     <th className="px-4 py-3 font-semibold">Foto</th>
                   </tr>
                 </thead>
@@ -624,22 +635,11 @@ function AdminDashboard({ adminEmail, onSignOut }) {
                           {savingNoteId === report.id ? 'Menyimpan...' : 'Simpan catatan'}
                         </button>
                       </td>
-                      <td className="min-w-[190px] px-4 py-4">
-                        {report.public_on_map ? (
-                          <div className="space-y-2">
-                            <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${report.public_map_review_status === 'Disetujui' ? 'bg-emerald-100 text-emerald-800' : report.public_map_review_status === 'Ditolak' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>
-                              {report.public_map_review_status || 'Menunggu Review'}
-                            </span>
-                            <label className="sr-only" htmlFor={`map-review-${report.id}`}>Moderasi peta {report.code}</label>
-                            <select id={`map-review-${report.id}`} value={report.public_map_review_status || 'Menunggu Review'} disabled={savingReviewId !== null} onChange={event => void updatePublicReviewStatus(report, event.target.value)} className="block w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs font-semibold disabled:opacity-60">
-                              <option value="Menunggu Review">Menunggu Review</option>
-                              <option value="Disetujui">Setujui tampil</option>
-                              <option value="Ditolak">Tolak publikasi</option>
-                            </select>
-                          </div>
-                        ) : (
-                          <span className="text-sm text-slate-400">Tidak diajukan</span>
-                        )}
+                      <td className="min-w-[160px] px-4 py-4">
+                        <div className="space-y-1 text-xs">
+                          <p>{report.public_on_map ? 'Lokasi: Publik' : 'Lokasi: Privat'}</p>
+                          <p>{report.public_photo ? 'Foto: Publik' : 'Foto: Privat'}</p>
+                        </div>
                       </td>
                       <td className="px-4 py-4">
                         {report.photo_path ? (

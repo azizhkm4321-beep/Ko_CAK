@@ -182,10 +182,10 @@ function csvCell(value) {
 }
 
 function exportMyReportsCsv(reports) {
-  const headers = ['Kode laporan', 'Judul', 'Kategori', 'Kecamatan', 'Lokasi', 'Tanggal', 'Status', 'Status publikasi peta', 'Catatan admin']
+  const headers = ['Kode laporan', 'Judul', 'Kategori', 'Kecamatan', 'Lokasi', 'Tanggal', 'Status', 'Izin tampil di peta', 'Izin foto publik', 'Catatan admin']
   const rows = reports.map(report => [
     report.id, report.judul, report.kategori, report.kecamatan, report.lokasi, report.tanggal, report.status,
-    report.statusPublikasiPeta, report.adminNote
+    report.tampilkanDiPeta ? 'Ya' : 'Tidak', report.tampilkanFotoPublik ? 'Ya' : 'Tidak', report.adminNote
   ])
   const csv = [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n')
   const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' })
@@ -205,6 +205,7 @@ function mapReportToUi(item) {
     id: item.code,
     judul: item.title,
     kategori: item.category,
+    createdAt: item.created_at,
     tanggal: new Date(item.created_at).toLocaleDateString('id-ID', {
       day: 'numeric',
       month: 'long',
@@ -219,7 +220,6 @@ function mapReportToUi(item) {
     longitude: item.longitude,
     tampilkanDiPeta: item.public_on_map,
     tampilkanFotoPublik: item.public_photo,
-    statusPublikasiPeta: item.public_map_review_status ?? 'Tidak Diajukan',
     adaFoto: Boolean(item.photo_path),
     adminNote: item.admin_note ?? ''
   }
@@ -444,7 +444,7 @@ function App() {
       }
 
       const mappedReports = (data ?? []).map(mapReportToUi)
-      reportStatusesRef.current = new Map(mappedReports.map(item => [item.dbId, { status: item.status, publicReviewStatus: item.statusPublikasiPeta, adminNote: item.adminNote }]))
+      reportStatusesRef.current = new Map(mappedReports.map(item => [item.dbId, { status: item.status, adminNote: item.adminNote }]))
       setLaporan(mappedReports)
       setDetail(currentDetail => {
         if (!currentDetail?.dbId) return currentDetail
@@ -467,8 +467,6 @@ function App() {
           let message = ''
           if (previousState?.status && previousState.status !== changedReport.status) {
             message = `Laporan ${changedReport.code} berubah menjadi ${changedReport.status}.`
-          } else if (previousState?.publicReviewStatus && previousState.publicReviewStatus !== changedReport.public_map_review_status) {
-            message = `Moderasi publikasi peta laporan ${changedReport.code}: ${changedReport.public_map_review_status}.`
           } else if (previousState && previousState.adminNote !== (changedReport.admin_note ?? '')) {
             message = `Admin memperbarui catatan untuk laporan ${changedReport.code}.`
           }
@@ -484,7 +482,6 @@ function App() {
           }
           reportStatusesRef.current.set(changedReport.id, {
             status: changedReport.status,
-            publicReviewStatus: changedReport.public_map_review_status,
             adminNote: changedReport.admin_note ?? ''
           })
         }
@@ -524,7 +521,7 @@ function App() {
 
     void muatRiwayat()
     return () => { active = false }
-  }, [detail?.dbId, detail?.status, detail?.adminNote, detail?.statusPublikasiPeta])
+  }, [detail?.dbId, detail?.status, detail?.adminNote])
 
   useEffect(() => {
     let active = true
@@ -607,8 +604,8 @@ function App() {
     const muatLaporanPublik = async () => {
       const { data, error } = await supabase
         .from('report_map_entries')
-        .select('report_id,code,title,category,location,district,description,status,latitude,longitude,created_at')
-        .neq('status', 'Selesai')
+        .select('*')
+        .in('status', ['Menunggu', 'Diproses'])
         .order('created_at', { ascending: false })
 
       if (!active) return
@@ -622,7 +619,7 @@ function App() {
       let publicReports = data ?? []
       const photoResult = await supabase
         .from('report_map_entries')
-        .select('report_id,photo_name,photo_path')
+        .select('*')
 
       if (!active) return
 
@@ -666,7 +663,7 @@ function App() {
           ? payload.old.report_id
           : payload.new.report_id
 
-        if (payload.eventType === 'DELETE' || payload.new.status === 'Selesai') {
+        if (payload.eventType === 'DELETE' || !['Menunggu', 'Diproses'].includes(payload.new.status)) {
           setMapReports(current => current.filter(report => report.report_id !== reportId))
           return
         }
@@ -747,13 +744,22 @@ function App() {
     window.scrollTo({ top: 0, behavior: 'auto' })
   }, [halaman])
 
+  const pilihKecamatan = district => {
+    if (selectedLocation?.district && selectedLocation.district !== district) {
+      setSelectedLocation(null)
+      setLocationPickerFeedback(district ? 'Kecamatan berubah. Pilih ulang titik lokasi pada peta.' : '')
+    }
+    setForm(currentForm => ({ ...currentForm, kecamatan: district }))
+  }
+
   const ubahForm = (e) => {
     const { name, type, value, checked } = e.target
     const nextValue = type === 'checkbox' ? checked : value
-    if (name === 'kecamatan' && selectedLocation?.district && selectedLocation.district !== nextValue) {
-      setSelectedLocation(null)
-      setLocationPickerFeedback('Kecamatan berubah. Pilih ulang titik lokasi pada peta.')
+    if (name === 'kecamatan') {
+      pilihKecamatan(nextValue)
+      return
     }
+
     setForm(currentForm => ({
       ...currentForm,
       [name]: nextValue,
@@ -772,6 +778,7 @@ function App() {
   }
 
   const focusPublicReport = report => {
+    setSelectedDistrictFilter('')
     setMapFocusRequest(currentRequest => ({
       reportId: report.report_id,
       version: currentRequest.version + 1
@@ -795,20 +802,16 @@ function App() {
       return
     }
 
-    const nextReviewStatus = publicOnMap
-      ? (report.statusPublikasiPeta === 'Ditolak' || !report.tampilkanDiPeta || (publicPhoto && !report.tampilkanFotoPublik) ? 'Menunggu Review' : report.statusPublikasiPeta)
-      : 'Tidak Diajukan'
     const updateItem = item => ({
       ...item,
       tampilkanDiPeta: publicOnMap,
-      tampilkanFotoPublik: publicOnMap ? publicPhoto : false,
-      statusPublikasiPeta: nextReviewStatus
+      tampilkanFotoPublik: publicOnMap ? publicPhoto : false
     })
-    reportStatusesRef.current.set(report.dbId, { status: report.status, publicReviewStatus: nextReviewStatus, adminNote: report.adminNote ?? '' })
+    reportStatusesRef.current.set(report.dbId, { status: report.status, adminNote: report.adminNote ?? '' })
     setLaporan(current => current.map(item => item.dbId === report.dbId ? updateItem(item) : item))
     setDetail(current => current?.dbId === report.dbId ? updateItem(current) : current)
     setStatusNotification(publicOnMap
-      ? 'Permintaan publikasi disimpan. Admin akan meninjau sebelum laporan tampil di peta.'
+      ? 'Izin peta publik disimpan. Laporan Menunggu atau Diproses tampil otomatis; foto hanya tampil jika izin foto publik aktif.'
       : 'Persetujuan publikasi dicabut. Laporan tidak lagi ditampilkan di peta publik.')
   }
 
@@ -907,7 +910,6 @@ function App() {
         longitude: selectedLocation.longitude,
         public_on_map: form.tampilkanDiPeta,
         public_photo: form.tampilkanFotoPublik,
-        public_map_review_status: form.tampilkanDiPeta ? 'Menunggu Review' : 'Tidak Diajukan',
         status: 'Menunggu',
         photo_name: foto?.name ?? null,
         photo_path: uploadedPhotoPath
@@ -934,7 +936,7 @@ function App() {
 
       if (!refreshError && refreshedData) {
         const refreshedReports = refreshedData.map(mapReportToUi)
-        reportStatusesRef.current = new Map(refreshedReports.map(item => [item.dbId, { status: item.status, publicReviewStatus: item.statusPublikasiPeta, adminNote: item.adminNote }]))
+        reportStatusesRef.current = new Map(refreshedReports.map(item => [item.dbId, { status: item.status, adminNote: item.adminNote }]))
         setLaporan(refreshedReports)
       }
 
@@ -1003,6 +1005,42 @@ function App() {
     if (status === 'Diproses') return 'bg-sky-100 text-sky-700'
     return 'bg-amber-100 text-amber-700'
   }
+
+  const ownReportsById = new Map(laporan.map(report => [report.dbId, report]))
+  const publicActivityReports = mapReports
+    .map(report => ({
+      key: `public-${report.report_id}`,
+      dbId: report.report_id,
+      id: report.code,
+      judul: report.title,
+      kategori: report.category,
+      kecamatan: report.district,
+      lokasi: report.location,
+      status: report.status,
+      createdAt: report.created_at,
+      fotoUrl: report.photo_url,
+      isOwn: ownReportsById.has(report.report_id),
+      publicReport: report
+    }))
+  const privateOwnActivityReports = user
+    ? laporan
+      .filter(report => !publicActivityReports.some(publicReport => publicReport.dbId === report.dbId))
+      .map(report => ({
+        key: `own-${report.dbId}`,
+        dbId: report.dbId,
+        id: report.id,
+        judul: report.judul,
+        kategori: report.kategori,
+        kecamatan: report.kecamatan,
+        lokasi: report.lokasi,
+        status: report.status,
+        createdAt: report.createdAt,
+        isOwn: true,
+        publicReport: null
+      }))
+    : []
+  const activityReports = [...publicActivityReports, ...privateOwnActivityReports]
+    .sort((first, second) => new Date(second.createdAt) - new Date(first.createdAt))
 
   const progressBar = (
     <div className="scroll-progress" aria-hidden="true">
@@ -1681,21 +1719,6 @@ function App() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-sm mb-2">Kecamatan</label>
-                  <select
-                    name="kecamatan"
-                    value={form.kecamatan}
-                    onChange={ubahForm}
-                    required
-                    className="w-full border border-slate-200 rounded-xl px-4 py-3 bg-white outline-none"
-                  >
-                    <option value="">Pilih kecamatan di Surabaya</option>
-                    {SURABAYA_DISTRICTS.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
-                  </select>
-                  <p className="mt-2 text-xs text-slate-500">Pilih kecamatan, lalu tandai titik kerusakan pada peta.</p>
-                </div>
-
-                <div>
                   <label className="block font-semibold text-sm mb-2">Alamat atau Patokan Lokasi</label>
                   <input
                     name="lokasi"
@@ -1712,7 +1735,7 @@ function App() {
                 <div>
                   <label className="block font-semibold text-sm mb-2">Titik Lokasi Kejadian</label>
                   <p className="text-sm text-slate-500 mb-3">
-                    Klik titik kerusakan pada peta Surabaya. Pastikan kecamatan sesuai dengan lokasi kejadian.
+                    Pilih kecamatan untuk memusatkan peta, lalu klik titik kerusakan yang tepat.
                   </p>
                   <div className="report-location-picker">
                     <Suspense fallback={<div className="map-loading">Memuat peta...</div>}>
@@ -1722,10 +1745,14 @@ function App() {
                         picker
                         selectedLocation={selectedLocation}
                         selectedDistrict={form.kecamatan}
+                        onDistrictSelect={pilihKecamatan}
                         onLocationSelect={pilihTitikLokasi}
                       />
                     </Suspense>
                   </div>
+                  <p className="mt-2 text-xs text-slate-500">
+                    Pilih kecamatan dari kontrol di peta; klik peta untuk menentukan titik yang tepat.
+                  </p>
                   {selectedLocation ? (
                     <>
                       <p className="text-sm text-emerald-700 mt-2" role="status">
@@ -1833,7 +1860,7 @@ function App() {
                   <span>
                     <strong>Tampilkan laporan di peta publik</strong>
                     <span>
-                      Lokasi, judul, kategori, dan keterangan dapat dilihat semua pengunjung. Foto tetap privat kecuali Anda memberi izin terpisah.
+                      Lokasi, judul, kategori, dan keterangan langsung dapat dilihat semua pengunjung tanpa login. Foto tetap privat kecuali Anda memberi izin terpisah.
                     </span>
                   </span>
                 </label>
@@ -1990,18 +2017,15 @@ function App() {
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
                         <p className="font-bold text-teal-800">Pengaturan publikasi peta</p>
-                        <p className="mt-1 text-sm text-slate-600">Status: <strong>{detail.statusPublikasiPeta}</strong></p>
-                        <p className="mt-1 text-xs text-slate-500">Lokasi hanya tampil setelah disetujui admin. Foto membutuhkan izin terpisah.</p>
+                        <p className="mt-1 text-sm text-slate-600">Status: <strong>{detail.tampilkanDiPeta ? 'Tampil di peta publik' : 'Tidak ditampilkan'}</strong></p>
+                        <p className="mt-1 text-xs text-slate-500">Persetujuan Anda langsung mengatur publikasi lokasi. Laporan Selesai tidak ditampilkan di peta aktif; foto membutuhkan izin terpisah.</p>
                       </div>
                       {detail.tampilkanDiPeta ? (
                         <div className="flex flex-wrap gap-2">
-                          {detail.statusPublikasiPeta === 'Ditolak' && (
-                            <button type="button" disabled={publicationSaving} onClick={() => void changePublicConsent(detail, true, detail.tampilkanFotoPublik)} className="rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">{publicationSaving ? 'Menyimpan...' : 'Ajukan ulang'}</button>
-                          )}
                           <button type="button" disabled={publicationSaving} onClick={() => void changePublicConsent(detail, false, false)} className="rounded-lg border border-rose-200 px-3 py-2 text-sm font-semibold text-rose-700 disabled:opacity-50">{publicationSaving ? 'Menyimpan...' : 'Tarik dari peta'}</button>
                         </div>
                       ) : (
-                        <button type="button" disabled={publicationSaving} onClick={() => void changePublicConsent(detail, true, false)} className="rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">{publicationSaving ? 'Menyimpan...' : detail.statusPublikasiPeta === 'Ditolak' ? 'Ajukan ulang' : 'Ajukan ke peta'}</button>
+                        <button type="button" disabled={publicationSaving} onClick={() => void changePublicConsent(detail, true, false)} className="rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">{publicationSaving ? 'Menyimpan...' : 'Tampilkan di peta'}</button>
                       )}
                     </div>
                     {detail.tampilkanDiPeta && detail.adaFoto && (
@@ -2026,7 +2050,7 @@ function App() {
                       <ol className="mt-3 space-y-3">
                         {detailHistory.map(activity => (
                           <li key={activity.id} className="border-l-2 border-teal-200 pl-3">
-                            <p className="text-sm font-semibold">{activity.event_type === 'DIBUAT' ? 'Laporan diterima' : activity.event_type === 'STATUS' ? `Status: ${activity.status}` : activity.event_type === 'PUBLIKASI' ? 'Moderasi publikasi peta' : 'Catatan admin diperbarui'}</p>
+                            <p className="text-sm font-semibold">{activity.event_type === 'DIBUAT' ? 'Laporan diterima' : activity.event_type === 'STATUS' ? `Status: ${activity.status}` : activity.event_type === 'PUBLIKASI' ? 'Persetujuan publikasi peta' : 'Catatan admin diperbarui'}</p>
                             {activity.note && <p className="mt-1 text-sm text-slate-600">{activity.note}</p>}
                             <time className="mt-1 block text-xs text-slate-400">{new Date(activity.created_at).toLocaleString('id-ID')}</time>
                           </li>
@@ -2284,23 +2308,50 @@ function App() {
             </div>
 
             <div className="laporcak-public-reports-heading reveal" data-reveal="left">
-              <div><span className="laporcak-kicker">LAPORAN TERBARU</span><h3>{selectedDistrictFilter ? `Laporan di ${selectedDistrictFilter}` : 'Aktivitas infrastruktur terkini'}</h3></div>
-              <span>{mapReports.filter(report => !selectedDistrictFilter || report.district === selectedDistrictFilter).length} laporan</span>
+              <div><span className="laporcak-kicker">SELURUH SURABAYA</span><h3>Aktivitas infrastruktur terkini</h3></div>
+              <span>{activityReports.length} laporan</span>
             </div>
             {mapPhotoError && <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800" role="status">{mapPhotoError}</p>}
-            {mapReports.filter(report => !selectedDistrictFilter || report.district === selectedDistrictFilter).length === 0 ? (
-              <div className="laporcak-empty-state">Belum ada laporan publik untuk kecamatan ini.</div>
+            {activityReports.length === 0 ? (
+              <div className="laporcak-empty-state">
+                Belum ada aktivitas publik di Surabaya. Laporan langsung tampil tanpa menunggu review jika pengirim mengizinkan publikasi, termasuk status Menunggu dan Diproses. Foto memerlukan izin terpisah dan titik lokasi laporan.
+                {!user && (
+                  <span className="mt-2 block">
+                    Sudah mengirim laporan?{' '}
+                    <button type="button" className="font-semibold text-teal-700" onClick={() => setHalaman('login')}>
+                      Masuk untuk melihat aktivitas akun Anda →
+                    </button>
+                  </span>
+                )}
+              </div>
             ) : (
               <div className="laporcak-public-report-grid">
-                {mapReports.filter(report => !selectedDistrictFilter || report.district === selectedDistrictFilter).slice(0, 6).map((report, index) => (
-                  <article key={report.report_id} className="laporcak-public-report reveal" data-reveal="zoom" style={{ '--d': `${index * 70}ms` }}>
-                    {report.photo_url && <img src={report.photo_url} alt={`Foto ${report.title}`} />}
-                    <div><span>{report.code}</span><h4>{report.title}</h4><p>{report.category} · {report.district || 'Surabaya'}</p><small>{report.location}</small>
-                      <button type="button" onClick={() => focusPublicReport(report)}>Lihat di peta →</button>
+                {activityReports.slice(0, 6).map((report, index) => (
+                  <article key={report.key} className="laporcak-public-report reveal" data-reveal="zoom" style={{ '--d': `${index * 70}ms` }}>
+                    {report.fotoUrl && <img src={report.fotoUrl} alt={`Foto ${report.judul}`} />}
+                    <div>
+                      <span>{report.id}</span>
+                      <h4>{report.judul}</h4>
+                      <p>{report.kategori} · {report.kecamatan || 'Surabaya'}</p>
+                      <small>{report.lokasi}</small>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-slate-100 px-2 py-1 text-slate-600">
+                          {report.isOwn ? (report.publicReport ? 'Laporan Anda · Publik' : 'Laporan Anda · Pribadi') : 'Laporan Warga · Publik'}
+                        </span>
+                        <span className={`rounded-full px-3 py-1 ${statusWarna(report.status)}`}>{report.status}</span>
+                      </div>
+                      {report.publicReport && (
+                        <button type="button" onClick={() => focusPublicReport(report.publicReport)}>Lihat di peta →</button>
+                      )}
                     </div>
                   </article>
                 ))}
               </div>
+            )}
+            {user && !publicActivityReports.some(report => !report.isOwn) && (
+              <p className="mt-4 text-xs text-slate-500">
+                Belum ada laporan publik warga lain. Laporan yang diizinkan pemilik tampil langsung, termasuk yang berstatus Menunggu atau Diproses.
+              </p>
             )}
           </div>
         </section>

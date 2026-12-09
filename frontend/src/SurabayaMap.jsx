@@ -591,11 +591,11 @@ function SurabayaMap({
   useEffect(() => {
     const map = mapInstance.current
     if (!map || !map.isStyleLoaded() || !map.getLayer('laporcak-district-fill')) return
-    map.setPaintProperty('laporcak-district-fill', 'fill-opacity', !picker && selectedDistrict ? [
+    map.setPaintProperty('laporcak-district-fill', 'fill-opacity', selectedDistrict ? [
       'case', ['==', ['get', 'laporcak_name'], selectedDistrict], 0.94, 0.18
     ] : 0.84)
 
-    if (!picker && selectedDistrict && districtGeoJSON.current) {
+    if (selectedDistrict && districtGeoJSON.current) {
       const feature = districtGeoJSON.current.features.find(item => item.properties.laporcak_name === selectedDistrict)
       if (feature) {
         const districtBounds = getBoundsFromFeatures([feature])
@@ -606,52 +606,79 @@ function SurabayaMap({
 
   useEffect(() => {
     const map = mapInstance.current
-    if (!map || picker || !map.isStyleLoaded()) return
-    const filteredReports = reports.filter(report => (
-      Number.isFinite(Number(report.latitude))
-      && Number.isFinite(Number(report.longitude))
-      && (!selectedDistrict || canonicalDistrictName(report.district ?? '') === selectedDistrict)
-    ))
-    const visibleIds = new Set(filteredReports.map(report => String(report.report_id)))
+    if (!map || picker) return
 
-    reportMarkers.current.forEach(({ marker }, reportId) => {
-      if (!visibleIds.has(reportId)) {
-        marker.remove()
-        reportMarkers.current.delete(reportId)
-      }
-    })
+    const updateReportMarkers = () => {
+      if (!map.isStyleLoaded()) return
+      const filteredReports = reports.filter(report => (
+        report.latitude !== null
+        && report.latitude !== undefined
+        && report.longitude !== null
+        && report.longitude !== undefined
+        && Number.isFinite(Number(report.latitude))
+        && Number.isFinite(Number(report.longitude))
+        && (!selectedDistrict || canonicalDistrictName(report.district ?? '') === selectedDistrict)
+      ))
+      const visibleIds = new Set(filteredReports.map(report => String(report.report_id)))
 
-    filteredReports.forEach(report => {
-      const reportId = String(report.report_id)
-      const signature = JSON.stringify(report)
-      const existing = reportMarkers.current.get(reportId)
-      if (existing?.signature === signature) return
-      existing?.marker.remove()
+      reportMarkers.current.forEach(({ marker }, reportId) => {
+        if (!visibleIds.has(reportId)) {
+          marker.remove()
+          reportMarkers.current.delete(reportId)
+        }
+      })
 
-      const element = document.createElement('button')
-      element.type = 'button'
-      element.className = `report-location-marker is-${report.status === 'Selesai' ? 'done' : report.status === 'Diproses' ? 'processing' : 'pending'}`
-      element.setAttribute('aria-label', `Laporan infrastruktur: ${report.title}`)
+      filteredReports.forEach(report => {
+        const reportId = String(report.report_id)
+        const signature = JSON.stringify(report)
+        const existing = reportMarkers.current.get(reportId)
+        if (existing?.signature === signature) return
+        existing?.marker.remove()
 
-      const popup = new maplibregl.Popup({ offset: 14, maxWidth: '310px' })
-        .setDOMContent(createReportPopupContent(report))
-      const marker = new maplibregl.Marker({ element, anchor: 'center' })
-        .setLngLat([Number(report.longitude), Number(report.latitude)])
-        .setPopup(popup)
-        .addTo(map)
+        const element = document.createElement('button')
+        element.type = 'button'
+        element.className = `report-location-marker is-${report.status === 'Selesai' ? 'done' : report.status === 'Diproses' ? 'processing' : 'pending'}`
+        element.setAttribute('aria-label', `Laporan infrastruktur: ${report.title}`)
 
-      reportMarkers.current.set(reportId, { marker, signature })
-    })
+        const popup = new maplibregl.Popup({ offset: 14, maxWidth: '310px' })
+          .setDOMContent(createReportPopupContent(report))
+        const marker = new maplibregl.Marker({ element, anchor: 'center' })
+          .setLngLat([Number(report.longitude), Number(report.latitude)])
+          .setPopup(popup)
+          .addTo(map)
+
+        reportMarkers.current.set(reportId, { marker, signature })
+      })
+    }
+
+    if (map.isStyleLoaded()) {
+      updateReportMarkers()
+      return
+    }
+
+    map.once('load', updateReportMarkers)
+    return () => map.off('load', updateReportMarkers)
   }, [picker, reports, selectedDistrict, districtState])
 
   useEffect(() => {
     const map = mapInstance.current
     if (!map || picker || focusReportId === null) return
     const reportMarker = reportMarkers.current.get(String(focusReportId))
-    if (!reportMarker) return
-    map.flyTo({ center: reportMarker.marker.getLngLat(), zoom: 17.5, pitch: 58, bearing: 12, duration: 900 })
-    const popup = reportMarker.marker.getPopup()
-    if (popup && !popup.isOpen()) reportMarker.marker.togglePopup()
+    const report = reports.find(item => String(item.report_id) === String(focusReportId))
+    if (!reportMarker && (
+      !report
+      || !Number.isFinite(Number(report.latitude))
+      || !Number.isFinite(Number(report.longitude))
+    )) return
+
+    const center = reportMarker
+      ? reportMarker.marker.getLngLat()
+      : [Number(report.longitude), Number(report.latitude)]
+    map.flyTo({ center, zoom: 17.5, pitch: 58, bearing: 12, duration: 900 })
+    if (reportMarker) {
+      const popup = reportMarker.marker.getPopup()
+      if (popup && !popup.isOpen()) reportMarker.marker.togglePopup()
+    }
   }, [picker, reports, focusReportId, focusRequestVersion, selectedDistrict])
 
   useEffect(() => {
@@ -684,6 +711,18 @@ function SurabayaMap({
         className="surabaya-map-canvas"
         aria-label={picker ? 'Pilih titik lokasi infrastruktur di Surabaya' : 'Peta laporan infrastruktur Kota Surabaya'}
       />
+      {picker && (
+        <label className="map-picker-district-control">
+          <span>Pilih kecamatan</span>
+          <select
+            value={selectedDistrict}
+            onChange={event => onDistrictSelectRef.current?.(event.target.value)}
+          >
+            <option value="">Pilih kecamatan di Surabaya</option>
+            {SURABAYA_DISTRICTS.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+          </select>
+        </label>
+      )}
       {!picker && (
         <aside className="district-legend" aria-label="Legenda 31 kecamatan Surabaya">
           <div className="district-legend-heading">

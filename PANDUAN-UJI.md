@@ -21,8 +21,8 @@ Panduan ini digunakan setelah source frontend dan `supabase-schema.sql` diterapk
 - Coba pilih titik di luar area Surabaya pada UI; pengiriman harus ditolak. Database saat ini masih memverifikasi bounding box Surabaya, bukan poligon kecamatan yang presisi. Untuk rilis produksi, uji validasi titik terhadap poligon wilayah menggunakan PostGIS.
 - Unggah gambar JPG/PNG/WebP sampai 5 MB. Coba berkas yang terlalu besar atau tipe lain dan pastikan ditolak.
 - Kirim laporan tanpa persetujuan peta. Laporan tidak boleh muncul pada peta publik.
-- Ajukan publikasi lokasi saja. Laporan harus tetap tidak muncul sampai admin menyetujui.
-- Berikan persetujuan foto secara terpisah, minta admin meninjau ulang, dan pastikan foto hanya muncul setelah publikasi disetujui.
+- Aktifkan izin publikasi lokasi. Laporan berstatus `Menunggu` atau `Diproses` harus langsung muncul tanpa login.
+- Berikan izin foto secara terpisah dan pastikan foto hanya muncul setelah izin tersebut aktif.
 - Tarik persetujuan publikasi dan pastikan titik/foto hilang dari peta publik.
 - Uji pembatasan pengiriman: maksimal lima laporan per akun dalam sepuluh menit; percobaan berikutnya harus ditolak dengan pesan batas pengiriman.
 - Pantau riwayat laporan ketika admin mengubah status dan catatan. Notifikasi dalam aplikasi harus muncul; notifikasi browser opsional memerlukan izin browser dan tab tetap terbuka di latar belakang.
@@ -34,15 +34,16 @@ Panduan ini digunakan setelah source frontend dan `supabase-schema.sql` diterapk
 - Pastikan seluruh laporan dapat dimuat dan laporan warga lain tidak terlihat bagi akun warga biasa.
 - Ubah status `Menunggu` → `Diproses` → `Selesai`; pastikan warga menerima pembaruan realtime dan timeline bertambah.
 - Tambahkan catatan admin; pastikan catatan tampil di detail laporan milik warga.
-- Setujui/ tolak permintaan publikasi peta. Pastikan hanya laporan yang disetujui yang muncul di peta publik.
-- Uji pencarian, filter status, kategori, kecamatan, moderasi, tanggal, pagination, dan ekspor CSV. Klik sebuah kecamatan pada peta untuk memastikan marker tersaring.
+- Aktifkan izin tampil di peta publik pada laporan. Pastikan laporan berstatus `Menunggu` atau `Diproses` langsung tampil tanpa login; cabut izin dan pastikan laporan hilang.
+- Aktifkan izin foto publik secara terpisah. Pastikan foto hanya tampil setelah izin ini diaktifkan.
+- Uji pencarian, filter status, kategori, kecamatan, tanggal, pagination, dan ekspor CSV. Klik sebuah kecamatan pada peta untuk memastikan marker tersaring.
 - Pastikan laporan `Selesai` tidak lagi muncul pada peta publik.
 
 ## Catatan batas pengujian
 
 - Notifikasi browser pada versi ini adalah notifikasi halaman/browser ketika aplikasi masih terbuka di latar belakang; belum menggunakan Web Push/Service Worker untuk notifikasi saat browser benar-benar ditutup.
 - Pengujian build, koneksi Supabase, email reset password, dan transaksi database harus dijalankan di lingkungan proyek milik pemilik aplikasi. Pemeriksaan source statis saja tidak dapat membuktikan integrasi tersebut berhasil.
-- Laporan lama yang sebelumnya langsung tampil di peta akan diubah menjadi `Menunggu Review` saat SQL diperbarui; admin perlu memeriksanya lagi.
+- Saat SQL diperbarui, laporan lama yang mengizinkan publikasi lokasi, berstatus `Menunggu` atau `Diproses`, dan memiliki koordinat akan disinkronkan ke peta publik.
 
 ## Skenario peta Surabaya
 
